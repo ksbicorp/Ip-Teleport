@@ -5,7 +5,7 @@
 <h1 align="center">IP-Teleport</h1>
 
 <p align="center">
-  An open-source Chrome extension for authorized review of historical origin-IP exposure.
+  An open-source Chrome extension for authorized infrastructure exposure awareness and security research.
 </p>
 
 <p align="center">
@@ -14,50 +14,68 @@
   <img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="Apache 2.0 license">
 </p>
 
-> **Authorized use only.** Use IP-Teleport only to assess domains and infrastructure that you own or are explicitly authorized to test. A historical IP address is not, by itself, proof of a vulnerability or authorization to connect to that address. Do not use findings to evade access controls, interfere with services, or access data.
+> **Authorized use only.** Use IP-Teleport only for infrastructure you own or are explicitly authorized to assess. The purpose of this project is defensive visibility and awareness: identifying possible historical origin-IP exposure so it can be responsibly verified and remediated. Do not use it to interfere with services or access confidential systems.
 
-## What it does
+## Overview
 
-Web services sometimes move behind a reverse proxy, CDN, or WAF after having previously resolved directly to an origin server. Historical DNS records and other publicly available internet datasets can retain traces of earlier domain-to-IP relationships. If an origin remains reachable and is not configured to accept traffic only through the intended proxy, that exposure may increase risk.
+A public website, CDN, WAF, or reverse proxy can protect visitor-facing traffic while overlooked infrastructure remains reachable elsewhere. An organization may lose track of older DNS records, historical service addresses, origin hosts, secondary endpoints, or administrative interfaces. These traces can reveal an infrastructure exposure that deserves attention.
 
-IP-Teleport is a Chrome Manifest V3 extension designed to help authorized security teams review these potential exposure indicators for the domain in the active browser tab. It gathers candidate IP addresses from public DNS and internet-intelligence sources, compares available signals, and presents results for manual assessment. Depending on source availability, the extension may also make automated DNS lookups and direct reachability checks; only run it within an approved scope.
+IP-Teleport helps authorized security researchers and system owners examine this risk from within Chrome. It correlates information from the active domain with public DNS history, certificate data, passive DNS, internet intelligence, and direct reachability signals. The goal is to expose potential gaps in asset visibility before a third party discovers them.
 
-The extension is an auditing aid, not a guarantee of discovery or a vulnerability scanner with authoritative results. Public datasets can be incomplete, stale, or misleading. A candidate IP may belong to shared hosting, a mail provider, or unrelated infrastructure. Verify findings safely and independently, and coordinate remediation with the asset owner.
+A protection layer such as a CDN or WAF may cover an application's public entry point, but it does not automatically protect every historical IP, origin server, port, or administrative service. IP-Teleport is intended to bring such questions into a clearly documented security review—not to assume that every candidate address or finding is malicious or vulnerable.
+
+## Purpose
+
+The project supports four defensive questions:
+
+1. Does public historical data reveal an IP relationship that may no longer be visible in current DNS?
+2. Is a discovered address still reachable or associated with the target organization?
+3. Does an address expose an origin, service, or management interface outside the intended protection layer?
+4. Can the asset owner use the result to remove stale records, restrict origin access, rotate addresses, or improve monitoring?
 
 ## Features
 
-- Reviews historical and current public DNS-related signals associated with the active domain.
-- Correlates candidate addresses with public internet-intelligence data and available service metadata.
-- Filters some known proxy, CDN, and third-party service ranges to help reduce false positives.
-- Displays candidate sources and signals so an authorized assessor can review them.
-- Provides links to public research services for further investigation.
+- Reviews current DNS resolution and public historical data for the active domain.
+- Checks commonly used passive-DNS, certificate-SAN, and internet-intelligence sources.
+- Correlates Shodan and Censys metadata with candidate addresses.
+- Filters common CDN, WAF, mail, and unrelated third-party infrastructure to reduce false positives.
+- Presents the source of each candidate result for independent review.
+- Offers direct links to public research tools for authorized follow-up.
 
-Coverage and results depend on the availability, accuracy, and terms of external data providers. IP-Teleport does not guarantee that an origin address will be found or that a result is correct.
+## What this tool does not claim
+
+- A historical address is not automatically the origin of a website.
+- A historical address is not automatically owned or controlled by the current asset owner.
+- A reachable IP, open port, or HTTP response is not automatically a security vulnerability.
+- Third-party datasets may be incomplete, stale, inaccurate, or misleading.
+- A direct-IP response should be verified carefully in context and through responsible disclosure.
+
+Every result requires independent validation and asset ownership confirmation.
 
 ## Install in Chrome
 
 1. Download or clone this repository, then extract it if you downloaded a ZIP archive.
 2. Open `chrome://extensions` in Chrome.
 3. Turn on **Developer mode**.
-4. Select **Load unpacked** and choose the `teleport-extension` folder (the folder containing `manifest.json`).
-5. Pin **IP-Teleport** from Chrome’s Extensions menu if you want quick access.
+4. Select **Load unpacked** and choose the `teleport-extension` folder containing `manifest.json`.
+5. Pin **IP-Teleport** from Chrome’s Extensions menu if desired.
 
-To update a local copy, replace its files and select **Reload** on the extension card at `chrome://extensions`.
+To update a local copy, replace the repository files and select **Reload** on the extension card at `chrome://extensions`.
 
 ## Permissions and data handling
 
-The extension requests the `tabs`, `activeTab`, and `storage` permissions and declares `<all_urls>` host access. It reads the active tab’s URL and title to identify the domain under review, makes requests to public DNS and internet-intelligence services, and stores scan results locally in Chrome storage for a short-lived cache. External services receive the queries needed to provide their data and may process them under their own privacy policies and terms.
+The extension requests `tabs`, `activeTab`, and `storage` permissions and declares `<all_urls>` host access. It reads the active tab’s URL and title, sends public lookup requests to configured DNS and intelligence services, and caches scan results locally in Chrome storage.
 
-Review `teleport-extension/manifest.json` and the source code before installation. Use a test profile or environment where appropriate, and do not submit confidential domains or data to third-party services unless your organization has approved that disclosure.
+External providers may receive the domain or IP used in a lookup and process it under their own privacy policies and terms. Review `teleport-extension/manifest.json` and the source code before installation. Do not submit confidential domains or infrastructure details to third-party services without organizational approval.
 
 ## Responsible use
 
-- Obtain written authorization and define the domain and infrastructure scope before testing.
-- Use the extension only for defensive assessment, approved research, or systems you own.
-- Treat every result as an unverified lead; do not assume an IP belongs to the target without corroboration.
-- Do not use results to bypass a proxy, WAF, authentication, or other security control.
-- Avoid disruptive checks, and report potential exposure privately to the asset owner with enough detail to support remediation.
-- Follow applicable laws and the terms of the external data providers you use.
+- Obtain written authorization and document the exact domain and infrastructure scope.
+- Use findings for defensive assessment, exposure reduction, and private reporting.
+- Confirm ownership and relevance before contacting or connecting to a discovered address.
+- Avoid invasive probing, disruptive traffic, credential attempts, or access to private data.
+- Report validated exposure privately to the asset owner and allow reasonable remediation time.
+- Follow applicable laws and the terms of all external data providers.
 
 ## Screenshots
 
