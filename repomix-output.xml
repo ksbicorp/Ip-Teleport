@@ -1,0 +1,2410 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+app.py
+build.bat
+classifier.py
+DynamicEndpointEngine.spec
+exporter.py
+listener.py
+requirements.txt
+scraper.py
+validator.py
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="app.py">
+"""
+Dynamic Endpoint Engine v2.0 — Main GUI
+
+PySide6 dark-themed app with:
+  - Prefix-based classifier (30+ services)
+  - Brute-force probe for unknown keys
+  - Real-time table, dashboard, logs
+  - Export TXT / JSON
+"""
+
+import sys
+import os
+import asyncio
+from typing import List, Optional
+
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QTextEdit, QLineEdit, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView,
+    QLabel, QProgressBar, QFileDialog, QMessageBox, QFrame,
+    QTabWidget, QStatusBar, QCheckBox,
+)
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtGui import QFont, QColor, QAction
+
+from classifier import KeyClassifier, CATEGORY_LABELS
+from validator import (
+    ValidationResult, probe_known_key, probe_with_scraping,
+    mask_key, STATUS_COLORS,
+)
+from exporter import export_txt, export_json
+from listener import ListenerWorker
+
+
+# ──────────────────────────────────────────────────────
+# Stylesheet — clean dark, muted tones, no clown colors
+# ──────────────────────────────────────────────────────
+
+STYLE = """
+* {
+    font-family: 'Segoe UI', sans-serif;
+    font-size: 13px;
+}
+QMainWindow, QWidget {
+    background: #111318;
+    color: #d1d5db;
+}
+QMenuBar {
+    background: #16181f;
+    color: #d1d5db;
+    border-bottom: 1px solid #2a2d38;
+}
+QMenuBar::item:selected { background: #2a2d38; }
+QMenu {
+    background: #16181f;
+    color: #d1d5db;
+    border: 1px solid #2a2d38;
+}
+QMenu::item:selected { background: #2a2d38; }
+QStatusBar {
+    background: #16181f;
+    color: #6b7280;
+    border-top: 1px solid #2a2d38;
+    font-size: 12px;
+}
+QTabWidget::pane {
+    border: 1px solid #2a2d38;
+    border-top: none;
+    background: #111318;
+}
+QTabBar::tab {
+    background: #16181f;
+    color: #9ca3af;
+    padding: 9px 22px;
+    margin-right: 1px;
+    border: 1px solid #2a2d38;
+    border-bottom: none;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+}
+QTabBar::tab:selected {
+    background: #111318;
+    color: #e5e7eb;
+    border-bottom: 2px solid #818cf8;
+}
+QTabBar::tab:hover {
+    color: #e5e7eb;
+    background: #1c1f28;
+}
+QTextEdit {
+    background: #0c0e12;
+    color: #a5b4fc;
+    border: 1px solid #2a2d38;
+    border-radius: 6px;
+    padding: 10px;
+    font-family: 'Cascadia Code', 'Consolas', monospace;
+    font-size: 12px;
+    selection-background-color: #3730a3;
+}
+QTextEdit:focus {
+    border-color: #6366f1;
+}
+QPushButton {
+    background: #1e2029;
+    color: #d1d5db;
+    border: 1px solid #2a2d38;
+    border-radius: 8px;
+    padding: 9px 22px;
+    font-weight: 600;
+}
+QPushButton:hover {
+    background: #2a2d38;
+    border-color: #6366f1;
+    color: #e5e7eb;
+}
+QPushButton:pressed {
+    background: #6366f1;
+    color: #fff;
+}
+QPushButton:disabled {
+    background: #16181f;
+    color: #4b5563;
+    border-color: #1e2029;
+}
+QPushButton#fireBtn {
+    background: #4f46e5;
+    color: #fff;
+    border: none;
+    font-size: 14px;
+    font-weight: 700;
+    padding: 12px 40px;
+    border-radius: 10px;
+}
+QPushButton#fireBtn:hover {
+    background: #6366f1;
+}
+QPushButton#fireBtn:pressed {
+    background: #818cf8;
+}
+QPushButton#fireBtn:disabled {
+    background: #1e1b4b;
+    color: #4b5563;
+}
+QTableWidget {
+    background: #0c0e12;
+    color: #d1d5db;
+    border: 1px solid #2a2d38;
+    border-radius: 6px;
+    gridline-color: #1e2029;
+    selection-background-color: #1e1b4b;
+    alternate-background-color: #0f1117;
+}
+QTableWidget::item { padding: 3px 6px; }
+QTableWidget::item:selected {
+    background: #1e1b4b;
+    color: #a5b4fc;
+}
+QHeaderView::section {
+    background: #16181f;
+    color: #9ca3af;
+    border: none;
+    border-bottom: 1px solid #2a2d38;
+    border-right: 1px solid #1e2029;
+    padding: 7px 8px;
+    font-weight: 600;
+    font-size: 12px;
+}
+QProgressBar {
+    border: none;
+    border-radius: 5px;
+    background: #1e2029;
+    min-height: 10px;
+    max-height: 10px;
+    text-align: center;
+    font-size: 0px;
+}
+QProgressBar::chunk {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 #6366f1, stop:1 #818cf8);
+    border-radius: 5px;
+}
+QCheckBox {
+    color: #9ca3af;
+    spacing: 6px;
+}
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    border: 1px solid #4b5563;
+    border-radius: 3px;
+    background: #1e2029;
+}
+QCheckBox::indicator:checked {
+    background: #6366f1;
+    border-color: #6366f1;
+}
+QFrame#card {
+    background: #16181f;
+    border: 1px solid #2a2d38;
+    border-radius: 10px;
+}
+QLabel#cardVal {
+    font-size: 26px;
+    font-weight: 700;
+}
+QLabel#cardLbl {
+    font-size: 11px;
+    color: #6b7280;
+    font-weight: 500;
+}
+QLabel#header {
+    font-size: 18px;
+    font-weight: 700;
+    color: #e5e7eb;
+}
+QLabel#sub {
+    font-size: 11px;
+    color: #6b7280;
+}
+"""
+
+
+# ──────────────────────────────────────────────────────
+# Worker Thread
+# ──────────────────────────────────────────────────────
+
+class Worker(QThread):
+    progress = Signal(int, int)
+    result_ready = Signal(ValidationResult)
+    log_msg = Signal(str)
+    done = Signal()
+
+    def __init__(self, keys: List[str], brute: bool = True):
+        super().__init__()
+        self.keys = keys
+        self.brute = brute
+        self._alive = True
+        self.classifier = KeyClassifier()
+
+    def run(self):
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(self._go())
+        loop.close()
+
+    async def _go(self):
+        total = len(self.keys)
+        sem = asyncio.Semaphore(12)
+
+        async def _one(idx: int, key: str):
+            if not self._alive:
+                return
+            async with sem:
+                svc, spec = self.classifier.classify(key)
+
+                if spec:
+                    self.log_msg.emit(f"[{idx+1}/{total}] {spec.display_name} → {mask_key(key)}")
+                    result = await probe_known_key(key, spec, svc)
+                elif self.brute:
+                    self.log_msg.emit(f"[{idx+1}/{total}] Brute-force → {mask_key(key)}")
+                    result = await probe_with_scraping(key)
+                else:
+                    self.log_msg.emit(f"[{idx+1}/{total}] Unknown (skipped) → {mask_key(key)}")
+                    result = ValidationResult(
+                        raw_key=key, masked_key=mask_key(key),
+                        service="unknown", display_name="Unknown",
+                        category="unknown", endpoint="—",
+                        status="UNKNOWN", status_code=0,
+                        details="Skipped (brute-force disabled)",
+                        permissions="", quota_info="",
+                        response_time_ms=0.0, docs_url="",
+                    )
+
+                self.result_ready.emit(result)
+                self.progress.emit(idx + 1, total)
+
+        tasks = [_one(i, k.strip()) for i, k in enumerate(self.keys)]
+        await asyncio.gather(*tasks)
+        self.done.emit()
+
+    def stop(self):
+        self._alive = False
+
+
+# ──────────────────────────────────────────────────────
+# Dashboard Card
+# ──────────────────────────────────────────────────────
+
+class Card(QFrame):
+    def __init__(self, label: str, val: str = "0", color: str = "#e5e7eb"):
+        super().__init__()
+        self.setObjectName("card")
+        self.setFixedHeight(80)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(2)
+
+        self.val_lbl = QLabel(val)
+        self.val_lbl.setObjectName("cardVal")
+        self.val_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.val_lbl.setStyleSheet(f"color: {color};")
+
+        self.txt_lbl = QLabel(label)
+        self.txt_lbl.setObjectName("cardLbl")
+        self.txt_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        lay.addWidget(self.val_lbl)
+        lay.addWidget(self.txt_lbl)
+
+    def set(self, v: str, c: Optional[str] = None):
+        self.val_lbl.setText(v)
+        if c:
+            self.val_lbl.setStyleSheet(f"color: {c};")
+
+
+# ──────────────────────────────────────────────────────
+# Main Window
+# ──────────────────────────────────────────────────────
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Dynamic Endpoint Engine v2.0")
+        self.resize(1300, 850)
+        self.results: List[ValidationResult] = []
+        self.worker: Optional[Worker] = None
+        self.listener: Optional[ListenerWorker] = None
+        self._menu()
+        self._ui()
+        self._status()
+
+    def _menu(self):
+        mb = self.menuBar()
+        fm = mb.addMenu("&File")
+
+        a1 = QAction("Load Keys...", self)
+        a1.triggered.connect(self._load_file)
+        fm.addAction(a1)
+        fm.addSeparator()
+
+        a2 = QAction("Export TXT...", self)
+        a2.triggered.connect(lambda: self._export("txt"))
+        fm.addAction(a2)
+
+        a3 = QAction("Export JSON...", self)
+        a3.triggered.connect(lambda: self._export("json"))
+        fm.addAction(a3)
+        fm.addSeparator()
+
+        a4 = QAction("Exit", self)
+        a4.triggered.connect(self.close)
+        fm.addAction(a4)
+
+    def _status(self):
+        self.sbar = QStatusBar()
+        self.setStatusBar(self.sbar)
+        self.sbar.showMessage("Ready")
+
+    def _ui(self):
+        c = QWidget()
+        self.setCentralWidget(c)
+        ml = QVBoxLayout(c)
+        ml.setContentsMargins(16, 12, 16, 12)
+        ml.setSpacing(10)
+
+        # Header
+        hl = QHBoxLayout()
+        t = QLabel("Dynamic Endpoint Engine")
+        t.setObjectName("header")
+        s = QLabel("Classify · Validate · Export")
+        s.setObjectName("sub")
+        hl.addWidget(t)
+        hl.addStretch()
+        hl.addWidget(s)
+        ml.addLayout(hl)
+
+        # Cards
+        cl = QHBoxLayout()
+        cl.setSpacing(8)
+        self.c_total = Card("Total", "0", "#a5b4fc")
+        self.c_live = Card("Live", "0", "#4ade80")
+        self.c_invalid = Card("Invalid", "0", "#f87171")
+        self.c_limited = Card("Rate Limited", "0", "#fbbf24")
+        self.c_error = Card("Errors", "0", "#fb923c")
+        self.c_unknown = Card("Unknown", "0", "#94a3b8")
+        self.c_latency = Card("Avg Latency", "—", "#a5b4fc")
+        for w in [self.c_total, self.c_live, self.c_invalid,
+                  self.c_limited, self.c_error, self.c_unknown, self.c_latency]:
+            cl.addWidget(w)
+        ml.addLayout(cl)
+
+        # Progress
+        self.pbar = QProgressBar()
+        self.pbar.setValue(0)
+        ml.addWidget(self.pbar)
+
+        # Tabs
+        tabs = QTabWidget()
+
+        # -- Input tab --
+        it = QWidget()
+        il = QVBoxLayout(it)
+
+        ih = QHBoxLayout()
+        ih.addWidget(QLabel("API Keys (one per line, # = comment):"))
+        ih.addStretch()
+
+        self.chk_brute = QCheckBox("Brute-force unknown keys")
+        self.chk_brute.setChecked(True)
+        ih.addWidget(self.chk_brute)
+
+        b_load = QPushButton("📂 Load File")
+        b_load.clicked.connect(self._load_file)
+        ih.addWidget(b_load)
+
+        b_clr = QPushButton("Clear")
+        b_clr.clicked.connect(lambda: self.inp.clear())
+        ih.addWidget(b_clr)
+        il.addLayout(ih)
+
+        self.inp = QTextEdit()
+        self.inp.setPlaceholderText(
+            "sk-proj-abc123...\n"
+            "AIzaSyDef456...\n"
+            "gsk_xyz789...\n"
+            "ghp_mytoken...\n"
+            "sk-ant-xxx...\n"
+            "sk-or-yyy...\n\n"
+            "# Supports 30+ services — AI, Cloud, Payment, DevOps\n"
+            "# Unknown keys are brute-forced against 15 endpoints"
+        )
+        self.inp.setMinimumHeight(180)
+        il.addWidget(self.inp)
+
+        fl = QHBoxLayout()
+        fl.addStretch()
+        self.btn_fire = QPushButton("⚡  FIRE — Classify & Validate")
+        self.btn_fire.setObjectName("fireBtn")
+        self.btn_fire.setMinimumWidth(340)
+        self.btn_fire.clicked.connect(self._fire)
+        fl.addWidget(self.btn_fire)
+        fl.addStretch()
+        il.addLayout(fl)
+
+        tabs.addTab(it, "🔑  Input")
+
+        # -- Listener tab --
+        lnet = QWidget()
+        lnl = QVBoxLayout(lnet)
+
+        lnh = QHBoxLayout()
+        lnh.addWidget(QLabel("Target URL:"))
+        self.lsn_url = QLineEdit()
+        self.lsn_url.setText("https://perchance.org/welcome#edit")
+        self.lsn_url.setPlaceholderText("https://example.com/page")
+        lnh.addWidget(self.lsn_url, 1)
+        self.chk_same = QCheckBox("Same-origin only")
+        lnh.addWidget(self.chk_same)
+        self.btn_lsn = QPushButton("▶  Start Listening")
+        self.btn_lsn.setObjectName("fireBtn")
+        self.btn_lsn.setMinimumWidth(220)
+        self.btn_lsn.clicked.connect(self._toggle_listener)
+        lnh.addWidget(self.btn_lsn)
+        lnl.addLayout(lnh)
+
+        self.lsn_status = QLabel("Idle — enter a URL and press Start Listening.")
+        self.lsn_status.setObjectName("sub")
+        lnl.addWidget(self.lsn_status)
+
+        self.lsn_log = QTextEdit()
+        self.lsn_log.setReadOnly(True)
+        self.lsn_log.setPlaceholderText(
+            "Traffic log appears here...\n"
+            "→ outbound requests   ← inbound responses\n"
+            "Captured API keys are auto-added to the Input tab."
+        )
+        lnl.addWidget(self.lsn_log)
+
+        tabs.addTab(lnet, "📡  Listener")
+
+        # -- Results tab --
+        rt = QWidget()
+        rl = QVBoxLayout(rt)
+
+        self.tbl = QTableWidget()
+        self.tbl.setColumnCount(8)
+        self.tbl.setHorizontalHeaderLabels([
+            "Service", "Category", "Key", "Endpoint",
+            "Status", "Details", "Quota", "ms"
+        ])
+        self.tbl.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.tbl.horizontalHeader().setStretchLastSection(True)
+        self.tbl.setAlternatingRowColors(True)
+        self.tbl.setSortingEnabled(True)
+        self.tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+
+        for i, w in enumerate([140, 100, 160, 250, 90, 240, 130, 70]):
+            self.tbl.setColumnWidth(i, w)
+        rl.addWidget(self.tbl)
+
+        el = QHBoxLayout()
+        el.addStretch()
+        b_txt = QPushButton("💾 Export TXT")
+        b_txt.clicked.connect(lambda: self._export("txt"))
+        el.addWidget(b_txt)
+        b_json = QPushButton("💾 Export JSON")
+        b_json.clicked.connect(lambda: self._export("json"))
+        el.addWidget(b_json)
+        el.addStretch()
+        rl.addLayout(el)
+
+        tabs.addTab(rt, "📊  Results")
+
+        # -- Log tab --
+        lt = QWidget()
+        ll = QVBoxLayout(lt)
+        self.log = QTextEdit()
+        self.log.setReadOnly(True)
+        ll.addWidget(self.log)
+        tabs.addTab(lt, "📋  Log")
+
+        ml.addWidget(tabs)
+
+    # ── Actions ──
+
+    def _load_file(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Load Keys", "", "Text (*.txt);;All (*)")
+        if p:
+            with open(p, "r", encoding="utf-8", errors="ignore") as f:
+                self.inp.setPlainText(f.read())
+            self.sbar.showMessage(f"Loaded {os.path.basename(p)}")
+
+    # ── Network Listener ──
+
+    def _toggle_listener(self):
+        if self.listener is not None and self.listener.isRunning():
+            self.listener.stop()
+            self.btn_lsn.setEnabled(False)
+            self.btn_lsn.setText("⏳  Stopping...")
+            return
+
+        url = self.lsn_url.text().strip()
+        if not url:
+            QMessageBox.warning(self, "No URL", "Enter a URL to listen to.")
+            return
+        if not url.startswith(("http://", "https://")):
+            url = "https://" + url
+            self.lsn_url.setText(url)
+
+        self.lsn_log.clear()
+        self.lsn_status.setText(f"Listening → {url}")
+        self.btn_lsn.setEnabled(True)
+        self.btn_lsn.setText("⏹  Stop Listening")
+        self.sbar.showMessage(f"Listener started — {url}")
+
+        self.listener = ListenerWorker(url, same_origin_only=self.chk_same.isChecked())
+        self.listener.key_found.connect(self._on_key_captured)
+        self.listener.traffic.connect(self._on_listener_traffic)
+        self.listener.log_msg.connect(self._on_listener_log)
+        self.listener.stopped.connect(self._on_listener_stopped)
+        self.listener.start()
+
+    def _on_key_captured(self, key: str, source: str, req_url: str):
+        # The instant a key is caught → drop it straight into the GUI Input box
+        lines = [l.strip() for l in self.inp.toPlainText().splitlines() if l.strip()]
+        if key not in lines:
+            cur = self.inp.toPlainText()
+            if cur and not cur.endswith("\n"):
+                cur += "\n"
+            self.inp.setPlainText(cur + key + "\n")
+            lines.append(key)
+
+        msg = f"🔑 Captured [{source}] {mask_key(key)}  ← {req_url}"
+        self.lsn_log.append(msg)
+        self._on_log(msg)
+        self.lsn_status.setText(f"Captured! {len(lines)} key(s) now in Input tab.")
+        self.sbar.showMessage(f"API key captured → added to Input ({source})", 5000)
+
+    def _on_listener_traffic(self, line: str):
+        self.lsn_log.append(line)
+
+    def _on_listener_log(self, msg: str):
+        self.lsn_log.append(msg)
+
+    def _on_listener_stopped(self):
+        self.btn_lsn.setEnabled(True)
+        self.btn_lsn.setText("▶  Start Listening")
+        self.lsn_status.setText("Stopped.")
+        self.sbar.showMessage("Listener stopped.")
+        self.listener = None
+
+    def _fire(self):
+        raw = self.inp.toPlainText().strip()
+        if not raw:
+            QMessageBox.warning(self, "Empty", "Paste keys first.")
+            return
+
+        keys = [k.strip() for k in raw.splitlines()
+                if k.strip() and not k.strip().startswith("#")]
+        if not keys:
+            QMessageBox.warning(self, "Empty", "No valid keys found.")
+            return
+
+        self.tbl.setRowCount(0)
+        self.tbl.setSortingEnabled(False)
+        self.results.clear()
+        self.log.clear()
+        self.pbar.setValue(0)
+        self.pbar.setMaximum(len(keys))
+        self.btn_fire.setEnabled(False)
+        self.btn_fire.setText("⏳ Validating...")
+        self._reset_cards()
+        self.sbar.showMessage(f"Probing {len(keys)} keys...")
+        self.log.append(f"══ Starting validation: {len(keys)} keys ══\n")
+
+        self.worker = Worker(keys, brute=self.chk_brute.isChecked())
+        self.worker.progress.connect(lambda c, t: self.pbar.setValue(c))
+        self.worker.result_ready.connect(self._on_result)
+        self.worker.log_msg.connect(self._on_log)
+        self.worker.done.connect(self._on_done)
+        self.worker.start()
+
+    def _on_log(self, msg: str):
+        self.log.append(msg)
+        self.log.verticalScrollBar().setValue(self.log.verticalScrollBar().maximum())
+
+    def _on_result(self, r: ValidationResult):
+        self.results.append(r)
+        self._add_row(r)
+        self._update_cards()
+
+    def _on_done(self):
+        self.btn_fire.setEnabled(True)
+        self.btn_fire.setText("⚡  FIRE — Classify & Validate")
+        self.tbl.setSortingEnabled(True)
+
+        live = sum(1 for r in self.results if r.status == "LIVE")
+        total = len(self.results)
+        self.log.append(f"\n══ Done: {live}/{total} LIVE ══")
+        self.sbar.showMessage(f"Complete — {live}/{total} live keys.")
+
+    def _add_row(self, r: ValidationResult):
+        row = self.tbl.rowCount()
+        self.tbl.insertRow(row)
+
+        # Service
+        i0 = QTableWidgetItem(r.display_name)
+        i0.setForeground(QColor("#a5b4fc"))
+        self.tbl.setItem(row, 0, i0)
+
+        # Category
+        cat = CATEGORY_LABELS.get(r.category, r.category)
+        self.tbl.setItem(row, 1, QTableWidgetItem(cat))
+
+        # Key
+        i2 = QTableWidgetItem(r.masked_key)
+        i2.setFont(QFont("Cascadia Code", 11))
+        i2.setForeground(QColor("#6b7280"))
+        self.tbl.setItem(row, 2, i2)
+
+        # Endpoint
+        i3 = QTableWidgetItem(r.endpoint)
+        i3.setForeground(QColor("#4b5563"))
+        self.tbl.setItem(row, 3, i3)
+
+        # Status
+        i4 = QTableWidgetItem(r.status)
+        color = STATUS_COLORS.get(r.status, "#94a3b8")
+        i4.setForeground(QColor(color))
+        i4.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
+        i4.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.tbl.setItem(row, 4, i4)
+
+        # Details + perms
+        det = r.details
+        if r.permissions:
+            det += f" | {r.permissions}"
+        self.tbl.setItem(row, 5, QTableWidgetItem(det))
+
+        # Quota
+        self.tbl.setItem(row, 6, QTableWidgetItem(r.quota_info or "—"))
+
+        # Latency
+        i7 = QTableWidgetItem(f"{r.response_time_ms:.0f}")
+        i7.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        if r.response_time_ms > 5000:
+            i7.setForeground(QColor("#f87171"))
+        elif r.response_time_ms > 2000:
+            i7.setForeground(QColor("#fbbf24"))
+        else:
+            i7.setForeground(QColor("#4ade80"))
+        self.tbl.setItem(row, 7, i7)
+
+    def _reset_cards(self):
+        self.c_total.set("0", "#a5b4fc")
+        self.c_live.set("0", "#4ade80")
+        self.c_invalid.set("0", "#f87171")
+        self.c_limited.set("0", "#fbbf24")
+        self.c_error.set("0", "#fb923c")
+        self.c_unknown.set("0", "#94a3b8")
+        self.c_latency.set("—", "#a5b4fc")
+
+    def _update_cards(self):
+        r = self.results
+        self.c_total.set(str(len(r)), "#a5b4fc")
+        self.c_live.set(str(sum(1 for x in r if x.status == "LIVE")), "#4ade80")
+        self.c_invalid.set(
+            str(sum(1 for x in r if x.status in ("INVALID","EXPIRED","FORBIDDEN"))), "#f87171"
+        )
+        self.c_limited.set(str(sum(1 for x in r if x.status == "RATE_LIMITED")), "#fbbf24")
+        self.c_error.set(str(sum(1 for x in r if x.status == "ERROR")), "#fb923c")
+        self.c_unknown.set(str(sum(1 for x in r if x.status == "UNKNOWN")), "#94a3b8")
+
+        valid = [x for x in r if x.response_time_ms > 0]
+        if valid:
+            avg = sum(x.response_time_ms for x in valid) / len(valid)
+            self.c_latency.set(f"{avg:.0f}ms", "#a5b4fc")
+
+    def closeEvent(self, event):
+        if self.listener is not None and self.listener.isRunning():
+            self.listener.stop()
+            self.listener.wait(3000)
+        if self.worker is not None and self.worker.isRunning():
+            self.worker.stop()
+        super().closeEvent(event)
+
+    def _export(self, fmt: str):
+        if not self.results:
+            QMessageBox.warning(self, "No Data", "Run validation first.")
+            return
+        if fmt == "txt":
+            p, _ = QFileDialog.getSaveFileName(self, "Save", "report.txt", "Text (*.txt)")
+            if p:
+                export_txt(self.results, p)
+                QMessageBox.information(self, "Saved", p)
+        else:
+            p, _ = QFileDialog.getSaveFileName(self, "Save", "report.json", "JSON (*.json)")
+            if p:
+                export_json(self.results, p)
+                QMessageBox.information(self, "Saved", p)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setStyleSheet(STYLE)
+    w = MainWindow()
+    w.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
+</file>
+
+<file path="build.bat">
+@echo off
+REM ═══════════════════════════════════════════════
+REM  Dynamic Endpoint Engine — Build Script
+REM  Installs deps, builds single-file .exe
+REM ═══════════════════════════════════════════════
+
+echo.
+echo  [*] Dynamic Endpoint Engine — Build Pipeline
+echo  ═══════════════════════════════════════════════
+echo.
+
+REM Step 1: Create venv if not exists
+if not exist "venv" (
+    echo  [1/4] Creating virtual environment...
+    python -m venv venv
+) else (
+    echo  [1/4] Virtual environment exists.
+)
+
+REM Step 2: Activate and install deps
+echo  [2/4] Installing dependencies...
+call venv\Scripts\activate.bat
+pip install --upgrade pip -q
+pip install -r requirements.txt -q
+
+REM Step 3: Build with PyInstaller
+echo  [3/4] Building .exe with PyInstaller...
+pyinstaller --clean DynamicEndpointEngine.spec
+
+REM Step 4: Report
+echo.
+if exist "dist\DynamicEndpointEngine.exe" (
+    echo  ══════════════════════════════════════════
+    echo   BUILD SUCCESSFUL
+    echo   Output: dist\DynamicEndpointEngine.exe
+    echo  ══════════════════════════════════════════
+) else (
+    echo  [!] Build failed. Check output above.
+)
+
+echo.
+pause
+</file>
+
+<file path="classifier.py">
+"""
+Dynamic Endpoint Engine — API Key Classifier v2
+
+Prefix-based + length heuristic classifier. Much more permissive than v1.
+Falls back to brute-force probing for unrecognized keys.
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+
+@dataclass
+class ServiceSpec:
+    name: str
+    display_name: str
+    prefixes: List[str]           # prefix strings to match (case-sensitive)
+    min_length: int               # minimum total key length
+    max_length: int               # maximum total key length (0 = no limit)
+    probe_url: str
+    auth_type: str                # "bearer", "header", "query", "basic"
+    auth_key: str = "Authorization"
+    auth_prefix: str = "Bearer"
+    custom_headers: Dict[str, str] = field(default_factory=dict)
+    quota_url: Optional[str] = None
+    docs_url: Optional[str] = None
+    category: str = "general"
+    regex: Optional[str] = None   # optional tighter regex for disambiguation
+
+
+# ──────────────────────────────────────────────────────
+# Service Registry — prefix-first, permissive
+# ──────────────────────────────────────────────────────
+
+SERVICE_REGISTRY: Dict[str, ServiceSpec] = {
+
+    # ── AI / LLM ──────────────────────────────
+    "openai": ServiceSpec(
+        name="openai",
+        display_name="OpenAI",
+        prefixes=["sk-proj-", "sk-svcacct-", "sk-None-"],
+        min_length=20, max_length=0,
+        probe_url="https://api.openai.com/v1/models",
+        auth_type="bearer",
+        docs_url="https://platform.openai.com/docs/api-reference",
+        category="ai",
+    ),
+    "openai_legacy": ServiceSpec(
+        name="openai_legacy",
+        display_name="OpenAI (Legacy)",
+        prefixes=["sk-"],
+        min_length=40, max_length=200,
+        probe_url="https://api.openai.com/v1/models",
+        auth_type="bearer",
+        docs_url="https://platform.openai.com/docs/api-reference",
+        category="ai",
+        regex=r"^sk-[a-zA-Z0-9]{32,}$",
+    ),
+    "anthropic": ServiceSpec(
+        name="anthropic",
+        display_name="Anthropic",
+        prefixes=["sk-ant-"],
+        min_length=40, max_length=0,
+        probe_url="https://api.anthropic.com/v1/models",
+        auth_type="header",
+        auth_key="x-api-key",
+        auth_prefix="",
+        custom_headers={"anthropic-version": "2023-06-01"},
+        docs_url="https://docs.anthropic.com/en/api",
+        category="ai",
+    ),
+    "gemini": ServiceSpec(
+        name="gemini",
+        display_name="Google Gemini",
+        prefixes=["AIzaSy"],
+        min_length=35, max_length=45,
+        probe_url="https://generativelanguage.googleapis.com/v1beta/models?key={key}",
+        auth_type="query",
+        docs_url="https://ai.google.dev/gemini-api/docs",
+        category="ai",
+    ),
+    "groq": ServiceSpec(
+        name="groq",
+        display_name="Groq",
+        prefixes=["gsk_"],
+        min_length=40, max_length=0,
+        probe_url="https://api.groq.com/openai/v1/models",
+        auth_type="bearer",
+        docs_url="https://console.groq.com/docs",
+        category="ai",
+    ),
+    "huggingface": ServiceSpec(
+        name="huggingface",
+        display_name="Hugging Face",
+        prefixes=["hf_"],
+        min_length=30, max_length=0,
+        probe_url="https://huggingface.co/api/whoami-v2",
+        auth_type="bearer",
+        docs_url="https://huggingface.co/docs/api-inference",
+        category="ai",
+    ),
+    "replicate": ServiceSpec(
+        name="replicate",
+        display_name="Replicate",
+        prefixes=["r8_"],
+        min_length=30, max_length=0,
+        probe_url="https://api.replicate.com/v1/account",
+        auth_type="header",
+        auth_key="Authorization",
+        auth_prefix="Token",
+        docs_url="https://replicate.com/docs/reference/http",
+        category="ai",
+    ),
+    "deepseek": ServiceSpec(
+        name="deepseek",
+        display_name="DeepSeek",
+        prefixes=["sk-"],
+        min_length=40, max_length=0,
+        probe_url="https://api.deepseek.com/models",
+        auth_type="bearer",
+        docs_url="https://platform.deepseek.com/api-docs",
+        category="ai",
+        regex=r"^sk-[a-f0-9]{40,}$",
+    ),
+    "openrouter": ServiceSpec(
+        name="openrouter",
+        display_name="OpenRouter",
+        prefixes=["sk-or-"],
+        min_length=30, max_length=0,
+        probe_url="https://openrouter.ai/api/v1/models",
+        auth_type="bearer",
+        docs_url="https://openrouter.ai/docs",
+        category="ai",
+    ),
+    "perplexity": ServiceSpec(
+        name="perplexity",
+        display_name="Perplexity",
+        prefixes=["pplx-"],
+        min_length=30, max_length=0,
+        probe_url="https://api.perplexity.ai/chat/completions",
+        auth_type="bearer",
+        docs_url="https://docs.perplexity.ai/",
+        category="ai",
+    ),
+    "fireworks": ServiceSpec(
+        name="fireworks",
+        display_name="Fireworks AI",
+        prefixes=["fw_"],
+        min_length=20, max_length=0,
+        probe_url="https://api.fireworks.ai/inference/v1/models",
+        auth_type="bearer",
+        docs_url="https://docs.fireworks.ai/",
+        category="ai",
+    ),
+    "voyage": ServiceSpec(
+        name="voyage",
+        display_name="Voyage AI",
+        prefixes=["pa-"],
+        min_length=30, max_length=0,
+        probe_url="https://api.voyageai.com/v1/models",
+        auth_type="bearer",
+        docs_url="https://docs.voyageai.com/",
+        category="ai",
+    ),
+    "cerebras": ServiceSpec(
+        name="cerebras",
+        display_name="Cerebras",
+        prefixes=["csk-"],
+        min_length=30, max_length=0,
+        probe_url="https://api.cerebras.ai/v1/models",
+        auth_type="bearer",
+        docs_url="https://inference-docs.cerebras.ai/",
+        category="ai",
+    ),
+    "xai": ServiceSpec(
+        name="xai",
+        display_name="xAI (Grok)",
+        prefixes=["xai-"],
+        min_length=30, max_length=0,
+        probe_url="https://api.x.ai/v1/models",
+        auth_type="bearer",
+        docs_url="https://docs.x.ai/",
+        category="ai",
+    ),
+    "sambanova": ServiceSpec(
+        name="sambanova",
+        display_name="SambaNova",
+        prefixes=["snova-", "sn-"],
+        min_length=20, max_length=0,
+        probe_url="https://api.sambanova.ai/v1/models",
+        auth_type="bearer",
+        docs_url="https://docs.sambanova.ai/",
+        category="ai",
+    ),
+
+    # ── Cloud / Infra ──────────────────────────
+    "aws": ServiceSpec(
+        name="aws",
+        display_name="AWS",
+        prefixes=["AKIA", "ASIA"],
+        min_length=16, max_length=128,
+        probe_url="https://sts.amazonaws.com/?Action=GetCallerIdentity&Version=2011-06-15",
+        auth_type="custom",
+        docs_url="https://docs.aws.amazon.com/",
+        category="cloud",
+    ),
+
+    # ── Payment ────────────────────────────────
+    "stripe_live": ServiceSpec(
+        name="stripe_live",
+        display_name="Stripe (Live)",
+        prefixes=["sk_live_"],
+        min_length=20, max_length=0,
+        probe_url="https://api.stripe.com/v1/balance",
+        auth_type="basic",
+        docs_url="https://stripe.com/docs/api",
+        category="payment",
+    ),
+    "stripe_test": ServiceSpec(
+        name="stripe_test",
+        display_name="Stripe (Test)",
+        prefixes=["sk_test_"],
+        min_length=20, max_length=0,
+        probe_url="https://api.stripe.com/v1/balance",
+        auth_type="basic",
+        docs_url="https://stripe.com/docs/api",
+        category="payment",
+    ),
+
+    # ── Communication ──────────────────────────
+    "sendgrid": ServiceSpec(
+        name="sendgrid",
+        display_name="SendGrid",
+        prefixes=["SG."],
+        min_length=40, max_length=0,
+        probe_url="https://api.sendgrid.com/v3/user/credits",
+        auth_type="bearer",
+        docs_url="https://docs.sendgrid.com/api-reference",
+        category="communication",
+    ),
+    "twilio": ServiceSpec(
+        name="twilio",
+        display_name="Twilio",
+        prefixes=["SK"],
+        min_length=30, max_length=40,
+        probe_url="https://api.twilio.com/2010-04-01/Accounts.json",
+        auth_type="basic",
+        docs_url="https://www.twilio.com/docs/usage/api",
+        category="communication",
+        regex=r"^SK[a-f0-9]{32}$",
+    ),
+
+    # ── DevOps ─────────────────────────────────
+    "github_pat": ServiceSpec(
+        name="github_pat",
+        display_name="GitHub (PAT)",
+        prefixes=["ghp_"],
+        min_length=30, max_length=0,
+        probe_url="https://api.github.com/user",
+        auth_type="bearer",
+        docs_url="https://docs.github.com/en/rest",
+        category="devops",
+    ),
+    "github_fine": ServiceSpec(
+        name="github_fine",
+        display_name="GitHub (Fine-grained)",
+        prefixes=["github_pat_"],
+        min_length=40, max_length=0,
+        probe_url="https://api.github.com/user",
+        auth_type="bearer",
+        docs_url="https://docs.github.com/en/rest",
+        category="devops",
+    ),
+    "gitlab": ServiceSpec(
+        name="gitlab",
+        display_name="GitLab",
+        prefixes=["glpat-"],
+        min_length=20, max_length=0,
+        probe_url="https://gitlab.com/api/v4/user",
+        auth_type="header",
+        auth_key="PRIVATE-TOKEN",
+        auth_prefix="",
+        docs_url="https://docs.gitlab.com/ee/api/",
+        category="devops",
+    ),
+    "vercel": ServiceSpec(
+        name="vercel",
+        display_name="Vercel",
+        prefixes=["vercel_"],
+        min_length=20, max_length=0,
+        probe_url="https://api.vercel.com/v2/user",
+        auth_type="bearer",
+        docs_url="https://vercel.com/docs/rest-api",
+        category="devops",
+    ),
+    "netlify": ServiceSpec(
+        name="netlify",
+        display_name="Netlify",
+        prefixes=["nfp_"],
+        min_length=20, max_length=0,
+        probe_url="https://api.netlify.com/api/v1/user",
+        auth_type="bearer",
+        docs_url="https://docs.netlify.com/api/",
+        category="devops",
+    ),
+
+    # ── Maps ───────────────────────────────────
+    "mapbox": ServiceSpec(
+        name="mapbox",
+        display_name="Mapbox",
+        prefixes=["pk.", "sk."],
+        min_length=50, max_length=0,
+        probe_url="https://api.mapbox.com/tokens/v2?access_token={key}",
+        auth_type="query",
+        docs_url="https://docs.mapbox.com/api/",
+        category="geo",
+    ),
+}
+
+
+# ──────────────────────────────────────────────────────
+# Priority-ordered classification: longest prefix match wins
+# ──────────────────────────────────────────────────────
+
+# Sort services by prefix length descending so "sk-proj-" matches before "sk-"
+_SORTED_SERVICES: List[Tuple[str, ServiceSpec, str]] = []
+for _name, _spec in SERVICE_REGISTRY.items():
+    for _pfx in _spec.prefixes:
+        _SORTED_SERVICES.append((_name, _spec, _pfx))
+_SORTED_SERVICES.sort(key=lambda x: len(x[2]), reverse=True)
+
+
+class KeyClassifier:
+    """Prefix-based classifier with length heuristics."""
+
+    def __init__(self):
+        self.registry = SERVICE_REGISTRY
+
+    def classify(self, raw_key: str) -> Tuple[str, Optional[ServiceSpec]]:
+        key = raw_key.strip()
+        if not key:
+            return "empty", None
+
+        for name, spec, prefix in _SORTED_SERVICES:
+            if key.startswith(prefix):
+                # Check length bounds
+                if len(key) < spec.min_length:
+                    continue
+                if spec.max_length > 0 and len(key) > spec.max_length:
+                    continue
+                # If there's a tighter regex, apply it
+                if spec.regex and not re.match(spec.regex, key):
+                    continue
+                return name, spec
+
+        return "unknown", None
+
+    def classify_batch(self, keys: List[str]) -> List[Tuple[str, Optional[ServiceSpec]]]:
+        return [self.classify(k) for k in keys]
+
+    def get_all_specs(self) -> List[ServiceSpec]:
+        """Return all specs for brute-force probing."""
+        seen = set()
+        specs = []
+        for name, spec in self.registry.items():
+            url = spec.probe_url.split("?")[0]
+            if url not in seen:
+                seen.add(url)
+                specs.append(spec)
+        return specs
+
+
+# ──────────────────────────────────────────────────────
+# Category labels
+# ──────────────────────────────────────────────────────
+
+CATEGORY_LABELS = {
+    "ai": "🤖 AI / LLM",
+    "cloud": "☁️ Cloud",
+    "payment": "💳 Payment",
+    "communication": "📡 Comms",
+    "devops": "🔧 DevOps",
+    "geo": "🗺️ Maps",
+    "general": "📦 General",
+    "unknown": "❓ Unknown",
+}
+</file>
+
+<file path="DynamicEndpointEngine.spec">
+# -*- mode: python ; coding: utf-8 -*-
+"""
+PyInstaller spec for Dynamic Endpoint Engine.
+Produces a single-file .exe with embedded icon.
+"""
+
+import sys
+import os
+
+block_cipher = None
+
+a = Analysis(
+    ['app.py'],
+    pathex=[],
+    binaries=[],
+    datas=[],
+    hiddenimports=[
+        'PySide6.QtWidgets',
+        'PySide6.QtCore',
+        'PySide6.QtGui',
+        'httpx',
+        'httpx._transports',
+        'httpx._transports.default',
+        'httpcore',
+        'httpcore._async',
+        'httpcore._sync',
+        'h11',
+        'certifi',
+        'anyio',
+        'anyio._backends',
+        'anyio._backends._asyncio',
+        'sniffio',
+        'idna',
+        'charset_normalizer',
+    ],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[
+        'matplotlib', 'numpy', 'pandas', 'scipy', 'PIL',
+        'tkinter', 'test', 'unittest', 'playwright',
+    ],
+    noarchive=False,
+)
+
+pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    a.binaries,
+    a.datas,
+    [],
+    name='DynamicEndpointEngine',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    console=False,       # No console window — pure GUI
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+)
+</file>
+
+<file path="exporter.py">
+"""
+Dynamic Endpoint Engine — Export Module
+
+Handles saving validation results to TXT and JSON formats
+with formatted reports.
+"""
+
+import json
+import os
+from datetime import datetime
+from typing import List
+
+from validator import ValidationResult
+
+
+# ──────────────────────────────────────────────────────
+# TXT Report
+# ──────────────────────────────────────────────────────
+
+def export_txt(results: List[ValidationResult], filepath: str) -> str:
+    """Export results as a formatted TXT report."""
+    lines = []
+    lines.append("╔══════════════════════════════════════════════════════════════╗")
+    lines.append("║         DYNAMIC ENDPOINT ENGINE — VERIFICATION REPORT       ║")
+    lines.append("╚══════════════════════════════════════════════════════════════╝")
+    lines.append("")
+    lines.append(f"  Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    lines.append(f"  Total Keys: {len(results)}")
+
+    live = sum(1 for r in results if r.status == "LIVE")
+    invalid = sum(1 for r in results if r.status in ("INVALID", "EXPIRED", "FORBIDDEN"))
+    errors = sum(1 for r in results if r.status == "ERROR")
+    unknown = sum(1 for r in results if r.status == "UNKNOWN")
+
+    lines.append(f"  Live: {live}  |  Invalid: {invalid}  |  Errors: {errors}  |  Unknown: {unknown}")
+    lines.append("")
+    lines.append("─" * 64)
+
+    for i, r in enumerate(results, 1):
+        lines.append("")
+        lines.append(f"  [{i}] {r.display_name} ({r.service})")
+        lines.append(f"      Key:       {r.raw_key}")
+        lines.append(f"      Status:    {r.status} (HTTP {r.status_code})")
+        lines.append(f"      Endpoint:  {r.endpoint}")
+        lines.append(f"      Details:   {r.details}")
+        if r.permissions:
+            lines.append(f"      Perms:     {r.permissions}")
+        if r.quota_info:
+            lines.append(f"      Quota:     {r.quota_info}")
+        lines.append(f"      Latency:   {r.response_time_ms} ms")
+        if r.docs_url:
+            lines.append(f"      Docs:      {r.docs_url}")
+        lines.append("  " + "─" * 60)
+
+    lines.append("")
+    lines.append("═" * 64)
+    lines.append("  END OF REPORT")
+    lines.append("═" * 64)
+
+    content = "\n".join(lines)
+
+    os.makedirs(os.path.dirname(filepath) if os.path.dirname(filepath) else ".", exist_ok=True)
+    with open(filepath, "w", encoding="utf-8") as f:
+        f.write(content)
+
+    return filepath
+
+
+# ──────────────────────────────────────────────────────
+# JSON Export
+# ──────────────────────────────────────────────────────
+
+def export_json(results: List[ValidationResult], filepath: str) -> str:
+    """Export results as a structured JSON file."""
+    payload = {
+        "report": "Dynamic Endpoint Engine — Verification Report",
+        "generated": datetime.now().isoformat(),
+        "total_keys": len(results),
+        "summary": {
+            "live": sum(1 for r in results if r.status == "LIVE"),
+            "invalid": sum(1 for r in results if r.status in ("INVALID", "EXPIRED", "FORBIDDEN")),
+            "errors": sum(1 for r in results if r.status == "ERROR"),
+            "rate_limited": sum(1 for r in results if r.status == "RATE_LIMITED"),
+            "unknown": sum(1 for r in results if r.status == "UNKNOWN"),
+        },
+        "results": [r.to_dict() for r in results],
+    }
+
+    os.makedirs(os.path.dirname(filepath) if os.path.dirname(filepath) else ".", exist_ok=True)
+    with open(filepath, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2, ensure_ascii=False)
+
+    return filepath
+</file>
+
+<file path="listener.py">
+"""
+Dynamic Endpoint Engine — Network Listener Module
+
+Opens the target URL in a tool-owned Playwright browser session and
+intercepts every request/response it makes (its "communication network").
+API keys / bearer tokens found in headers, query strings, and bodies are
+emitted to the GUI in real time so they can be loaded into the validator.
+
+Scope: this inspects only the browser session the tool itself opens
+(your own traffic). It is not a passive packet sniffer and never touches
+third-party traffic.
+"""
+
+from __future__ import annotations
+
+import re
+import asyncio
+from typing import List, Dict, Tuple, Set, Optional
+from urllib.parse import urlparse, parse_qs
+
+from PySide6.QtCore import QThread, Signal
+
+
+# ──────────────────────────────────────────────────────
+# Credential carriers (header / query param names)
+# ──────────────────────────────────────────────────────
+
+CRED_HEADERS = {
+    "authorization", "proxy-authorization", "x-api-key", "api-key", "apikey",
+    "x-goog-api-key", "x-auth-token", "x-access-token", "access-token",
+    "x-rapidapi-key", "private-token", "x-amz-security-token",
+    "x-heroku-authorization", "x-shopify-access-token",
+}
+
+CRED_QUERY = {
+    "key", "api_key", "apikey", "api-key", "access_token", "token",
+    "auth", "authorization", "secret", "client_secret",
+}
+
+# Distinctive credential shapes — low noise, safe to scan free text with.
+SPECIFIC_PATTERNS: List[Tuple[str, re.Pattern]] = [
+    ("anthropic",    re.compile(r"sk-ant-[A-Za-z0-9_\-]{16,}")),
+    ("openai",       re.compile(r"sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_\-]{20,}")),
+    ("google",       re.compile(r"AIza[0-9A-Za-z_\-]{35}")),
+    ("google-oauth", re.compile(r"ya29\.[A-Za-z0-9_\-]{20,}")),
+    ("groq",         re.compile(r"gsk_[A-Za-z0-9]{20,}")),
+    ("hf",           re.compile(r"hf_[A-Za-z0-9]{20,}")),
+    ("github",       re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}")),
+    ("slack",        re.compile(r"xox[baprs]-[A-Za-z0-9\-]{10,}")),
+    ("aws",          re.compile(r"AKIA[0-9A-Z]{16}")),
+    ("stripe",       re.compile(r"(?:sk|pk)_(?:live|test)_[A-Za-z0-9]{16,}")),
+    ("gitlab",       re.compile(r"glpat-[A-Za-z0-9_\-]{20,}")),
+    ("npm",          re.compile(r"npm_[A-Za-z0-9]{36}")),
+    ("sendgrid",     re.compile(r"SG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}")),
+    ("jwt",          re.compile(r"eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}")),
+]
+
+# Label-anchored captures (context = the value of a key-ish field).
+JSON_KEY_RE = re.compile(
+    r'["\']?(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|'
+    r'token|authorization|secret|client_secret|private[_-]?key|session|'
+    r'auth)["\']?\s*[:=]\s*["\']([^"\']{10,})["\']',
+    re.IGNORECASE,
+)
+BEARER_RE = re.compile(r"Bearer\s+([A-Za-z0-9._\-]{16,})", re.IGNORECASE)
+RAW_HEADER_RE = re.compile(
+    r'(?:x-api-key|api-key|apikey|authorization|x-goog-api-key)\s*[:=]\s*([^\s";\',]{10,})',
+    re.IGNORECASE,
+)
+
+# Whole-value acceptance for opaque tokens (session keys etc.).
+HEX_TOKEN_RE = re.compile(r"^[0-9a-fA-F]{32,64}$")
+UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+_AUTH_PREFIX_RE = re.compile(r"^(?:bearer|basic|token)\s+", re.IGNORECASE)
+
+
+def _clean_value(v: str) -> str:
+    v = v.strip().strip('"\'`')
+    v = _AUTH_PREFIX_RE.sub("", v)
+    return v.strip()
+
+
+def _looks_like_key(v: str) -> bool:
+    if HEX_TOKEN_RE.match(v) or UUID_RE.match(v):
+        return True
+    return any(p.search(v) for _n, p in SPECIFIC_PATTERNS)
+
+
+def extract_candidates(text: str) -> List[Tuple[str, bool]]:
+    """Return (value, confident) pairs found in free text."""
+    out: List[Tuple[str, bool]] = []
+    if not text:
+        return out
+    for _name, pat in SPECIFIC_PATTERNS:
+        for m in pat.finditer(text):
+            out.append((m.group(0), False))
+    for m in JSON_KEY_RE.finditer(text):
+        out.append((m.group(1), True))
+    for m in BEARER_RE.finditer(text):
+        out.append((m.group(1), True))
+    for m in RAW_HEADER_RE.finditer(text):
+        out.append((m.group(1), True))
+    return out
+
+
+
+# ──────────────────────────────────────────────────────
+# Listener Worker (QThread)
+# ──────────────────────────────────────────────────────
+
+class ListenerWorker(QThread):
+    """Opens a URL in Playwright and watches its network traffic."""
+
+    key_found = Signal(str, str, str)   # raw_key, source, request_url
+    traffic = Signal(str)               # human-readable traffic line
+    log_msg = Signal(str)               # lifecycle / diagnostics
+    stopped = Signal()
+
+    def __init__(self, url: str, same_origin_only: bool = False):
+        super().__init__()
+        self.url = url
+        self.same_origin_only = same_origin_only
+        self._alive = True
+        self._seen: Set[str] = set()
+
+    # ── lifecycle ──
+
+    def run(self):
+        try:
+            asyncio.run(self._main())
+        except Exception as e:  # noqa: BLE001
+            self.log_msg.emit(f"❌ Listener failed: {e}")
+            low = str(e).lower()
+            if "playwright install" in low or "executable doesn't exist" in low:
+                self.log_msg.emit("   → Run:  python -m playwright install chromium")
+        finally:
+            self.stopped.emit()
+
+    def stop(self):
+        self._alive = False
+
+    async def _main(self):
+        from playwright.async_api import async_playwright
+
+        self.log_msg.emit(f"🚀 Launching browser → {self.url}")
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=False)
+            context = await browser.new_context(viewport={"width": 1280, "height": 860})
+            page = await context.new_page()
+            page.on("request", self._on_request)
+            page.on("response", self._on_response)
+
+            try:
+                await page.goto(self.url, wait_until="domcontentloaded", timeout=45000)
+                self.traffic.emit(f"→ GET {self.url}  (navigated)")
+            except Exception as e:  # noqa: BLE001
+                self.log_msg.emit(f"⚠ Navigation warning: {e}")
+
+            self.log_msg.emit(
+                "👂 Listening — interact with the page; "
+                "captured keys auto-load into the Input tab."
+            )
+
+            while self._alive:
+                await asyncio.sleep(0.2)
+
+            try:
+                await browser.close()
+            except Exception:
+                pass
+            self.log_msg.emit("🛑 Browser session closed.")
+
+    # ── helpers ──
+
+    def _is_target(self, url: str) -> bool:
+        try:
+            return urlparse(url).netloc == urlparse(self.url).netloc
+        except Exception:
+            return False
+
+    def _consider(self, raw, source: str, req_url: str, confident: bool = False):
+        v = _clean_value(str(raw or ""))
+        if len(v) < 12 or v in self._seen:
+            return
+        if not (_looks_like_key(v) or (confident and len(v) >= 16)):
+            return
+        self._seen.add(v)
+        self.key_found.emit(v, source, req_url)
+
+    def _scan_headers(self, headers: Dict[str, str], req_url: str, direction: str):
+        for name, val in (headers or {}).items():
+            lname = name.lower()
+            src = f"{direction}:{lname}"
+            confident = lname in CRED_HEADERS
+            if confident:
+                self._consider(val, src, req_url, confident=True)
+            for cand, conf in extract_candidates(str(val)):
+                self._consider(cand, src, req_url, confident=conf)
+
+    def _scan_url(self, url: str, req_url: Optional[str] = None):
+        req_url = req_url or url
+        try:
+            qs = parse_qs(urlparse(url).query, keep_blank_values=True)
+            for k, vals in qs.items():
+                if k.lower() in CRED_QUERY:
+                    for v in vals:
+                        self._consider(v, f"query:{k}", req_url, confident=True)
+        except Exception:
+            pass
+        for cand, conf in extract_candidates(url):
+            self._consider(cand, "url", req_url, confident=conf)
+
+    def _scan_text(self, text: str, source: str, req_url: str):
+        for cand, conf in extract_candidates(text):
+            self._consider(cand, source, req_url, confident=conf)
+
+    # ── network handlers ──
+
+    async def _on_request(self, request):
+        if not self._alive:
+            return
+        try:
+            url = request.url
+            if self.same_origin_only and not self._is_target(url):
+                return
+            self.traffic.emit(f"→ {request.method} {url}")
+            self._scan_url(url)
+            try:
+                headers = await request.all_headers()
+            except Exception:
+                headers = request.headers
+            self._scan_headers(headers, url, direction="req")
+            post = request.post_data
+            if post:
+                self._scan_text(str(post)[:150000], "req-body", url)
+        except Exception as e:  # noqa: BLE001
+            self.log_msg.emit(f"⚠ request scan: {e}")
+
+    async def _on_response(self, response):
+        if not self._alive:
+            return
+        try:
+            url = response.url
+            if self.same_origin_only and not self._is_target(url):
+                return
+            headers = response.headers
+            self._scan_headers(headers, url, direction="resp")
+            ct = (headers.get("content-type") or "").lower()
+            if any(t in ct for t in ("json", "text", "javascript", "xml", "html")) or not ct:
+                try:
+                    body = await response.text()
+                except Exception:
+                    body = None
+                if body:
+                    self._scan_text(body[:150000], "resp-body", url)
+                    self.traffic.emit(
+                        f"← {response.status} {response.request.method} {url}"
+                    )
+        except Exception:
+            pass
+</file>
+
+<file path="requirements.txt">
+PySide6>=6.6.0
+httpx>=0.27.0
+beautifulsoup4>=4.12.0
+playwright>=1.40.0
+pyinstaller>=6.0.0
+</file>
+
+<file path="scraper.py">
+"""
+Dynamic Endpoint Engine — Web Scraper Module
+
+Headless doc scraper:
+  1. Searches for the service's API documentation via DuckDuckGo
+  2. Fetches the doc page
+  3. Extracts API endpoint URLs, auth methods, and test routes
+  4. Optionally passes to local LLM (Ollama / FunctionGemma) for intelligent parsing
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import List, Optional, Dict, Tuple
+from urllib.parse import urljoin, urlparse
+
+import httpx
+from bs4 import BeautifulSoup
+
+
+@dataclass
+class DiscoveredEndpoint:
+    """An API endpoint discovered via web scraping."""
+    url: str
+    method: str = "GET"           # GET, POST
+    auth_type: str = "bearer"     # bearer, header, query, basic
+    description: str = ""
+    source_url: str = ""          # where we found this
+
+
+@dataclass
+class ScrapedServiceInfo:
+    """Full scraped info about an API service."""
+    service_name: str
+    doc_url: str
+    base_url: str
+    endpoints: List[DiscoveredEndpoint] = field(default_factory=list)
+    auth_instructions: str = ""
+    raw_text: str = ""
+
+
+# ──────────────────────────────────────────────────────
+# DuckDuckGo search (no API key needed)
+# ──────────────────────────────────────────────────────
+
+async def search_api_docs(service_name: str, client: httpx.AsyncClient) -> List[str]:
+    """Search DuckDuckGo for API documentation URLs."""
+    queries = [
+        f"{service_name} API documentation endpoints",
+        f"{service_name} API reference REST",
+        f"{service_name} developer docs API key",
+    ]
+    urls = []
+
+    for query in queries:
+        try:
+            resp = await client.get(
+                "https://html.duckduckgo.com/html/",
+                params={"q": query},
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+                },
+                follow_redirects=True,
+            )
+            if resp.status_code == 200:
+                soup = BeautifulSoup(resp.text, "html.parser")
+                for link in soup.select("a.result__a"):
+                    href = link.get("href", "")
+                    if href and href.startswith("http"):
+                        parsed = urlparse(href)
+                        # Filter out search engine redirects, keep actual docs
+                        if parsed.netloc and "duckduckgo" not in parsed.netloc:
+                            urls.append(href)
+                # Also try extracting from result snippets
+                for snippet in soup.select("a.result__snippet"):
+                    href = snippet.get("href", "")
+                    if href and href.startswith("http"):
+                        urls.append(href)
+        except Exception:
+            continue
+
+        if len(urls) >= 5:
+            break
+
+    # Deduplicate preserving order
+    seen = set()
+    unique = []
+    for u in urls:
+        if u not in seen:
+            seen.add(u)
+            unique.append(u)
+    return unique[:10]
+
+
+# ──────────────────────────────────────────────────────
+# Page scraper — extract API endpoints from documentation
+# ──────────────────────────────────────────────────────
+
+# Common API URL patterns
+_API_URL_PATTERN = re.compile(
+    r'(https?://[a-zA-Z0-9._-]+(?:\.[a-zA-Z]{2,})+/(?:v\d+|api|rest|graphql)[a-zA-Z0-9/_.-]*)',
+    re.IGNORECASE
+)
+
+# Endpoint path patterns (like /v1/models, /api/users, etc.)
+_ENDPOINT_PATH_PATTERN = re.compile(
+    r'(?:GET|POST|PUT|DELETE|PATCH)\s+((?:/[a-zA-Z0-9_{}.-]+)+)',
+    re.IGNORECASE
+)
+
+# Auth-related keywords
+_AUTH_KEYWORDS = [
+    "authorization", "bearer", "api-key", "api_key", "apikey",
+    "x-api-key", "token", "access_token", "secret", "credential",
+]
+
+# Base URL patterns
+_BASE_URL_PATTERN = re.compile(
+    r'(https?://(?:api\.)?[a-zA-Z0-9._-]+\.[a-zA-Z]{2,})',
+    re.IGNORECASE
+)
+
+
+async def scrape_doc_page(url: str, client: httpx.AsyncClient) -> Tuple[str, str, List[str], List[str]]:
+    """
+    Scrape a documentation page.
+    Returns: (page_text, base_url, api_urls, auth_hints)
+    """
+    try:
+        resp = await client.get(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Accept": "text/html,application/xhtml+xml",
+            },
+            follow_redirects=True,
+            timeout=15.0,
+        )
+        if resp.status_code != 200:
+            return "", "", [], []
+
+        soup = BeautifulSoup(resp.text, "html.parser")
+
+        # Remove script/style tags
+        for tag in soup(["script", "style", "nav", "footer", "header"]):
+            tag.decompose()
+
+        text = soup.get_text(separator="\n", strip=True)
+
+        # Find API URLs in the page
+        api_urls = list(set(_API_URL_PATTERN.findall(resp.text)))
+
+        # Also check code blocks specifically
+        for code in soup.select("code, pre, .highlight, .code-sample"):
+            code_text = code.get_text()
+            api_urls.extend(_API_URL_PATTERN.findall(code_text))
+
+        # Find base URL
+        base_urls = _BASE_URL_PATTERN.findall(resp.text)
+        base_url = ""
+        for bu in base_urls:
+            if "api." in bu or "/api" in bu:
+                base_url = bu
+                break
+        if not base_url and base_urls:
+            base_url = base_urls[0]
+
+        # Find auth hints
+        auth_hints = []
+        text_lower = text.lower()
+        for kw in _AUTH_KEYWORDS:
+            if kw in text_lower:
+                # Find the context around the keyword
+                idx = text_lower.find(kw)
+                start = max(0, idx - 80)
+                end = min(len(text), idx + 120)
+                context = text[start:end].replace("\n", " ").strip()
+                auth_hints.append(context)
+
+        api_urls = list(set(api_urls))[:20]
+        return text[:5000], base_url, api_urls, auth_hints[:5]
+
+    except Exception:
+        return "", "", [], []
+
+
+# ──────────────────────────────────────────────────────
+# Endpoint scoring — rank discovered URLs by usefulness
+# ──────────────────────────────────────────────────────
+
+_GOOD_ENDPOINT_WORDS = [
+    "models", "user", "account", "me", "whoami", "balance",
+    "credits", "usage", "status", "info", "keys", "organizations",
+    "subscription", "billing", "quota", "profile", "verify",
+]
+
+_BAD_ENDPOINT_WORDS = [
+    "webhook", "callback", "event", "log", "upload", "file",
+    "download", "stream", "batch", "delete", "create",
+]
+
+
+def score_endpoint(url: str) -> int:
+    """Score an endpoint URL by how useful it is for validation."""
+    url_lower = url.lower()
+    score = 0
+
+    for w in _GOOD_ENDPOINT_WORDS:
+        if w in url_lower:
+            score += 10
+
+    for w in _BAD_ENDPOINT_WORDS:
+        if w in url_lower:
+            score -= 5
+
+    # Prefer shorter paths (simpler = more likely to be a list/status endpoint)
+    path = urlparse(url).path
+    parts = [p for p in path.split("/") if p]
+    if len(parts) <= 3:
+        score += 5
+
+    # Prefer GET-friendly endpoints
+    if any(w in url_lower for w in ["list", "get", "show", "index"]):
+        score += 3
+
+    return score
+
+
+# ──────────────────────────────────────────────────────
+# Ollama / Local LLM integration
+# ──────────────────────────────────────────────────────
+
+async def ask_local_llm(
+    prompt: str,
+    model: str = "gemma3:4b",
+    ollama_url: str = "http://localhost:11434",
+    client: Optional[httpx.AsyncClient] = None,
+) -> Optional[str]:
+    """
+    Send a prompt to Ollama and get a response.
+    Returns None if Ollama is not available.
+    """
+    should_close = False
+    if client is None:
+        client = httpx.AsyncClient(timeout=30.0)
+        should_close = True
+
+    try:
+        resp = await client.post(
+            f"{ollama_url}/api/generate",
+            json={
+                "model": model,
+                "prompt": prompt,
+                "stream": False,
+                "options": {"temperature": 0.1, "num_predict": 512},
+            },
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            return data.get("response", "")
+        return None
+    except Exception:
+        return None
+    finally:
+        if should_close:
+            await client.aclose()
+
+
+async def check_ollama_available(
+    ollama_url: str = "http://localhost:11434",
+) -> Tuple[bool, List[str]]:
+    """Check if Ollama is running and list available models."""
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(f"{ollama_url}/api/tags")
+            if resp.status_code == 200:
+                data = resp.json()
+                models = [m.get("name", "") for m in data.get("models", [])]
+                return True, models
+            return False, []
+    except Exception:
+        return False, []
+
+
+async def llm_parse_endpoints(
+    page_text: str,
+    service_name: str,
+    client: httpx.AsyncClient,
+    model: str = "gemma3:4b",
+) -> List[DiscoveredEndpoint]:
+    """Use local LLM to extract endpoints from scraped doc text."""
+    prompt = f"""You are an API documentation parser. From the following documentation text for "{service_name}", extract all REST API endpoint URLs.
+
+For each endpoint, output EXACTLY one line in this format:
+METHOD|URL|DESCRIPTION
+
+Example:
+GET|https://api.example.com/v1/models|List available models
+POST|https://api.example.com/v1/chat/completions|Create chat completion
+
+Rules:
+- Only output real, complete URLs (https://...)
+- Only include endpoints that can be called with an API key
+- Prefer simple GET endpoints for validation (models, user, account, balance)
+- No explanations, just the lines
+
+Documentation text:
+{page_text[:3000]}"""
+
+    response = await ask_local_llm(prompt, model=model, client=client)
+    if not response:
+        return []
+
+    endpoints = []
+    for line in response.strip().splitlines():
+        parts = line.strip().split("|")
+        if len(parts) >= 2:
+            method = parts[0].strip().upper()
+            url = parts[1].strip()
+            desc = parts[2].strip() if len(parts) > 2 else ""
+            if url.startswith("http"):
+                endpoints.append(DiscoveredEndpoint(
+                    url=url, method=method, description=desc
+                ))
+
+    return endpoints
+
+
+# ──────────────────────────────────────────────────────
+# Main discovery pipeline
+# ──────────────────────────────────────────────────────
+
+async def discover_service_endpoints(
+    service_name: str,
+    use_llm: bool = True,
+    llm_model: str = "gemma3:4b",
+) -> ScrapedServiceInfo:
+    """
+    Full discovery pipeline:
+    1. Search for API docs
+    2. Scrape doc pages
+    3. Extract endpoints (regex + optional LLM)
+    4. Score and rank endpoints
+    """
+    info = ScrapedServiceInfo(
+        service_name=service_name,
+        doc_url="",
+        base_url="",
+    )
+
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        # Step 1: Search
+        doc_urls = await search_api_docs(service_name, client)
+        if not doc_urls:
+            return info
+
+        info.doc_url = doc_urls[0]
+
+        # Step 2: Scrape each doc page
+        all_api_urls = []
+        all_auth_hints = []
+        page_text = ""
+
+        for url in doc_urls[:3]:  # Scrape up to 3 pages
+            text, base_url, api_urls, auth_hints = await scrape_doc_page(url, client)
+            if text:
+                if not page_text:
+                    page_text = text
+                if base_url and not info.base_url:
+                    info.base_url = base_url
+                all_api_urls.extend(api_urls)
+                all_auth_hints.extend(auth_hints)
+
+        info.raw_text = page_text[:3000]
+        if all_auth_hints:
+            info.auth_instructions = " | ".join(all_auth_hints[:3])
+
+        # Step 3: Build endpoints from regex
+        seen = set()
+        for api_url in all_api_urls:
+            clean = api_url.rstrip("/")
+            if clean not in seen:
+                seen.add(clean)
+                info.endpoints.append(DiscoveredEndpoint(
+                    url=clean,
+                    method="GET",
+                    source_url=info.doc_url,
+                ))
+
+        # Step 4: Optional LLM parsing
+        if use_llm and page_text:
+            llm_endpoints = await llm_parse_endpoints(
+                page_text, service_name, client, model=llm_model
+            )
+            for ep in llm_endpoints:
+                if ep.url not in seen:
+                    seen.add(ep.url)
+                    ep.source_url = "LLM-parsed"
+                    info.endpoints.append(ep)
+
+        # Step 5: Sort by score
+        info.endpoints.sort(key=lambda e: score_endpoint(e.url), reverse=True)
+
+    return info
+</file>
+
+<file path="validator.py">
+"""
+Dynamic Endpoint Engine — Validator v3
+
+Flow:
+  1. Classify key by prefix → known? hit hardcoded endpoint
+  2. Unknown? → web scrape docs → discover endpoints → probe them
+  3. Extract status, permissions, quota, balance from responses
+"""
+
+import asyncio
+import time
+from dataclasses import dataclass, asdict
+from typing import List, Optional, Dict, Any
+
+import httpx
+
+from classifier import ServiceSpec, KeyClassifier
+from scraper import discover_service_endpoints, DiscoveredEndpoint
+
+
+@dataclass
+class ValidationResult:
+    raw_key: str
+    masked_key: str
+    service: str
+    display_name: str
+    category: str
+    endpoint: str
+    status: str
+    status_code: int
+    details: str
+    permissions: str
+    quota_info: str
+    response_time_ms: float
+    docs_url: str
+    discovered_via: str          # "registry", "web-scrape", "web-scrape+llm"
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+STATUS_COLORS = {
+    "LIVE": "#4ade80",
+    "INVALID": "#f87171",
+    "RATE_LIMITED": "#fbbf24",
+    "EXPIRED": "#fb923c",
+    "FORBIDDEN": "#f97316",
+    "ERROR": "#ef4444",
+    "UNKNOWN": "#94a3b8",
+}
+
+
+def mask_key(key: str) -> str:
+    if len(key) <= 10:
+        return key[:2] + "•" * (len(key) - 2)
+    return f"{key[:6]}····{key[-4:]}"
+
+
+def _build_request(spec: ServiceSpec, key: str) -> tuple:
+    url = spec.probe_url
+    headers = dict(spec.custom_headers)
+    auth = None
+
+    if spec.auth_type == "bearer":
+        headers[spec.auth_key] = f"{spec.auth_prefix} {key}".strip()
+    elif spec.auth_type == "header":
+        if spec.auth_prefix:
+            headers[spec.auth_key] = f"{spec.auth_prefix} {key}"
+        else:
+            headers[spec.auth_key] = key
+    elif spec.auth_type == "query":
+        url = url.replace("{key}", key)
+    elif spec.auth_type == "basic":
+        auth = httpx.BasicAuth(username=key, password="")
+    elif spec.auth_type == "custom":
+        headers["Authorization"] = f"Bearer {key}"
+
+    return url, headers, auth
+
+
+def _parse_response(service: str, status_code: int, data: Any) -> tuple:
+    if status_code == 200:
+        status = "LIVE"
+        details = "Active & Authenticated"
+        permissions = ""
+        quota_info = ""
+
+        if isinstance(data, dict):
+            if "data" in data and isinstance(data["data"], list):
+                count = len(data["data"])
+                names = [m.get("id", "") for m in data["data"][:5]]
+                details = f"Active | {count} models"
+                permissions = ", ".join(n for n in names if n)
+
+            elif "name" in data and "hugging" in service.lower():
+                details = f"User: {data.get('name', 'N/A')}"
+                orgs = data.get("orgs", [])
+                if orgs:
+                    permissions = f"Orgs: {', '.join(o.get('name','') for o in orgs[:3])}"
+
+            elif "login" in data and "github" in service.lower():
+                details = f"User: {data['login']}"
+                plan = data.get("plan", {})
+                if plan:
+                    permissions = f"Plan: {plan.get('name', 'free')}"
+
+            elif "available" in data and "stripe" in service.lower():
+                amounts = data.get("available", [])
+                if amounts:
+                    total = sum(a.get("amount", 0) for a in amounts) / 100
+                    cur = amounts[0].get("currency", "usd").upper()
+                    quota_info = f"Balance: {total:.2f} {cur}"
+
+            elif "username" in data:
+                details = f"User: {data['username']}"
+
+            elif "models" in data and isinstance(data["models"], list):
+                details = f"Active | {len(data['models'])} models"
+
+            elif "email" in data:
+                details = f"Active | {data.get('email', '')}"
+
+        return status, details, permissions, quota_info
+
+    elif status_code == 401:
+        return "INVALID", "Unauthorized (401)", "", ""
+    elif status_code == 403:
+        return "FORBIDDEN", "Forbidden (403)", "", ""
+    elif status_code == 429:
+        return "RATE_LIMITED", "Rate limited (429)", "", ""
+    elif status_code == 402:
+        return "EXPIRED", "Payment required (402)", "", ""
+    else:
+        return "ERROR", f"HTTP {status_code}", "", ""
+
+
+# ──────────────────────────────────────────────────────
+# Probe — known service (from registry)
+# ──────────────────────────────────────────────────────
+
+async def probe_known_key(
+    key: str,
+    spec: ServiceSpec,
+    service_name: str,
+    timeout: float = 10.0,
+) -> ValidationResult:
+    url, headers, auth = _build_request(spec, key)
+    headers["User-Agent"] = "DynamicEndpointEngine/2.0"
+    start = time.perf_counter()
+
+    try:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            resp = await client.get(url, headers=headers, auth=auth)
+            elapsed = (time.perf_counter() - start) * 1000.0
+
+            try:
+                data = resp.json()
+            except Exception:
+                data = resp.text
+
+            status, details, perms, quota = _parse_response(service_name, resp.status_code, data)
+            display_url = url.split("?")[0] if "key=" in url else url
+
+            return ValidationResult(
+                raw_key=key, masked_key=mask_key(key),
+                service=service_name, display_name=spec.display_name,
+                category=spec.category, endpoint=display_url,
+                status=status, status_code=resp.status_code,
+                details=details, permissions=perms,
+                quota_info=quota, response_time_ms=round(elapsed, 1),
+                docs_url=spec.docs_url or "",
+                discovered_via="registry",
+            )
+    except httpx.TimeoutException:
+        elapsed = (time.perf_counter() - start) * 1000.0
+        return ValidationResult(
+            raw_key=key, masked_key=mask_key(key),
+            service=service_name, display_name=spec.display_name,
+            category=spec.category, endpoint=spec.probe_url.split("?")[0],
+            status="ERROR", status_code=0,
+            details=f"Timeout ({timeout}s)", permissions="", quota_info="",
+            response_time_ms=round(elapsed, 1), docs_url=spec.docs_url or "",
+            discovered_via="registry",
+        )
+    except Exception as exc:
+        elapsed = (time.perf_counter() - start) * 1000.0
+        return ValidationResult(
+            raw_key=key, masked_key=mask_key(key),
+            service=service_name, display_name=spec.display_name,
+            category=spec.category, endpoint=spec.probe_url.split("?")[0],
+            status="ERROR", status_code=0,
+            details=str(exc)[:100], permissions="", quota_info="",
+            response_time_ms=round(elapsed, 1), docs_url=spec.docs_url or "",
+            discovered_via="registry",
+        )
+
+
+# ──────────────────────────────────────────────────────
+# Probe — scraped endpoint (from web scraping)
+# ──────────────────────────────────────────────────────
+
+async def probe_scraped_endpoint(
+    key: str,
+    endpoint: DiscoveredEndpoint,
+    service_hint: str = "",
+    timeout: float = 10.0,
+) -> Optional[ValidationResult]:
+    """Try a single scraped endpoint with Bearer auth."""
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "User-Agent": "DynamicEndpointEngine/2.0",
+    }
+    start = time.perf_counter()
+
+    try:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            if endpoint.method.upper() == "POST":
+                resp = await client.post(endpoint.url, headers=headers, json={})
+            else:
+                resp = await client.get(endpoint.url, headers=headers)
+
+            elapsed = (time.perf_counter() - start) * 1000.0
+
+            # Only count as a hit if we got 200 or a clear auth rejection
+            if resp.status_code in (200, 401, 403, 429, 402):
+                try:
+                    data = resp.json()
+                except Exception:
+                    data = resp.text
+
+                status, details, perms, quota = _parse_response(
+                    service_hint, resp.status_code, data
+                )
+
+                via = "web-scrape"
+                if endpoint.source_url == "LLM-parsed":
+                    via = "web-scrape+llm"
+
+                return ValidationResult(
+                    raw_key=key, masked_key=mask_key(key),
+                    service=service_hint or "discovered",
+                    display_name=f"{service_hint} (scraped)" if service_hint else "Discovered",
+                    category="discovered", endpoint=endpoint.url,
+                    status=status, status_code=resp.status_code,
+                    details=details, permissions=perms,
+                    quota_info=quota, response_time_ms=round(elapsed, 1),
+                    docs_url=endpoint.source_url,
+                    discovered_via=via,
+                )
+            return None
+
+    except Exception:
+        return None
+
+
+# ──────────────────────────────────────────────────────
+# Smart probe — scrape + try discovered endpoints
+# ──────────────────────────────────────────────────────
+
+async def probe_with_scraping(
+    key: str,
+    service_hint: str = "",
+    use_llm: bool = True,
+    llm_model: str = "gemma3:4b",
+    log_callback=None,
+) -> ValidationResult:
+    """
+    For unknown keys:
+    1. Try to guess service name from key prefix
+    2. Web scrape docs for that service
+    3. Try discovered endpoints
+    """
+    # Try to extract a service hint from the key prefix
+    if not service_hint:
+        # Common patterns: "prefix_" or "prefix-"
+        for sep in ["-", "_", "."]:
+            if sep in key[:15]:
+                service_hint = key.split(sep)[0]
+                break
+        if not service_hint:
+            service_hint = key[:6]
+
+    if log_callback:
+        log_callback(f"    Scraping docs for '{service_hint}'...")
+
+    # Discover endpoints via web scraping
+    info = await discover_service_endpoints(
+        service_hint,
+        use_llm=use_llm,
+        llm_model=llm_model,
+    )
+
+    if log_callback:
+        log_callback(f"    Found {len(info.endpoints)} endpoints from docs")
+
+    # Try each discovered endpoint
+    for ep in info.endpoints[:8]:  # Try up to 8 endpoints
+        if log_callback:
+            log_callback(f"    Trying {ep.url}...")
+        result = await probe_scraped_endpoint(key, ep, service_hint)
+        if result:
+            return result
+
+    # Nothing worked
+    return ValidationResult(
+        raw_key=key, masked_key=mask_key(key),
+        service="unknown", display_name="Unknown",
+        category="unknown", endpoint="—",
+        status="UNKNOWN", status_code=0,
+        details=f"Scraped {len(info.endpoints)} endpoints, none matched",
+        permissions="", quota_info="",
+        response_time_ms=0.0,
+        docs_url=info.doc_url,
+        discovered_via="web-scrape (no match)",
+    )
+</file>
+
+</files>
