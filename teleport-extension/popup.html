@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>IP-TELEPORT // Origin Hunter</title>
+  <link rel="stylesheet" href="lib/c3.min.css">
   <link rel="stylesheet" href="css/popup.css">
 </head>
 <body>
@@ -73,6 +74,37 @@
       </div>
     </div>
 
+    <div class="dashboard-section">
+      <div class="dashboard-header">
+        <div class="dashboard-title-wrap">
+          <span class="dashboard-title" data-i18n="dashboardTitle">ORIGIN EXPOSURE DASHBOARD</span>
+          <span class="dashboard-scope" id="dashScope">—</span>
+        </div>
+        <span class="dashboard-tag">READ-ONLY</span>
+      </div>
+
+      <div class="dashboard-charts">
+        <div class="dashboard-chart-cell">
+          <span class="dashboard-chart-label">CONFIDENCE MIX</span>
+          <div id="dashConfidenceChart" class="dashboard-chart-host"></div>
+        </div>
+        <div class="dashboard-chart-cell">
+          <span class="dashboard-chart-label">DISCOVERY VECTORS</span>
+          <div id="dashVectorChart" class="dashboard-chart-host"></div>
+        </div>
+      </div>
+
+      <div class="dashboard-evidence">
+        <div class="dashboard-evidence-text" id="dashEvidenceText">
+          Run a scan to populate the dashboard and the evidence chain.
+        </div>
+        <div class="dashboard-evidence-actions">
+          <button class="btn-action-sm btn-evidence" id="btnEvidenceJson" title="Download a hash-sealed JSON evidence bundle">EVIDENCE JSON</button>
+          <button class="btn-action-sm btn-report" id="btnDisclosureMd" title="Download a markdown disclosure report with remediation steps">DISCLOSURE MD</button>
+        </div>
+      </div>
+    </div>
+
     <footer class="hud-footer">
       <div class="quick-intel-links">
         <a id="linkShodanDomain" href="#" class="footer-link safe-tab-link">SHODAN</a>
@@ -95,6 +127,9 @@
   </div>
   <script src="js/i18n.js"></script>
   <script src="js/ffuf-engine.js"></script>
+  <script src="lib/d3.min.js"></script>
+  <script src="lib/c3.min.js"></script>
+  <script src="js/dashboard.js"></script>
   <script src="js/popup.js"></script>
 </body>
 </html>

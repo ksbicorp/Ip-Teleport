@@ -41,6 +41,22 @@ The project supports four defensive questions:
 - Filters common CDN, WAF, mail, and unrelated third-party infrastructure to reduce false positives.
 - Presents the source of each candidate result for independent review.
 - Offers direct links to public research tools for authorized follow-up.
+- Renders a C3.js origin-exposure dashboard (confidence mix and discovery vectors) over the scanned results.
+- Exports a hash-sealed evidence bundle and a Markdown disclosure report with remediation guidance.
+
+## Dashboard and evidence export
+
+Every scan feeds a read-only dashboard rendered with [C3.js](https://c3js.org/) on top of [D3](https://d3js.org/):
+
+- **Confidence mix** — how many candidates ended up confirmed, probable, or weak after strict verification.
+- **Discovery vectors** — which source produced each candidate (passive DNS, URLScan, certificate SANs, FFUF, SPF/MX).
+
+Two exports sit under the charts:
+
+- **EVIDENCE JSON** — a timestamped bundle with the scan scope, summary, and one record per finding. Each record is sealed with a SHA-256 hash that chains to the previous record (`GENESIS` for the first), and the bundle itself carries a `packHash`. Any later edit to the file breaks the chain, which is what makes it usable as an engagement record.
+- **DISCLOSURE MD** — a Markdown report you can send to the asset owner: findings table, per-finding detail, and concrete remediation steps (restrict origin ingress to CDN ranges, Authenticated Origin Pulls/mTLS, retire stale DNS, rotate exposed material, monitor direct-to-origin traffic, re-verify).
+
+Both exports are generated locally. They add no permissions and make no network requests — the evidence bundle describes addresses the extension already observed, it does not probe them again. Bundled libraries are MIT/ISC licensed; see `teleport-extension/lib/LICENSE-c3.txt` and `LICENSE-d3.txt`.
 
 ## What this tool does not claim
 
