@@ -667,7 +667,7 @@ async function probeCrtSh(apex, rawCandidates, currentIp) {
   } catch {}
 }
 
-function renderOriginResults(candidates, filteredCount = 0, fromCache = false) {
+function renderOriginResults(candidates, filteredCount = 0, fromCache = false, scannedAt = null) {
   const container = document.getElementById('originResultsList');
   const radar = document.getElementById('radarSpinner');
   const statusText = document.getElementById('hunterStatusText');
@@ -680,6 +680,17 @@ function renderOriginResults(candidates, filteredCount = 0, fromCache = false) {
     cacheBadge.textContent = 'CACHED';
   } else {
     cacheBadge.textContent = 'FRESH';
+  }
+
+  if (window.TeleportDashboard) {
+    window.TeleportDashboard.render(candidates || [], {
+      apex: currentApex,
+      resolvedIp: currentResolvedIp,
+      tabTitle: targetTabTitle,
+      filteredCount,
+      fromCache,
+      scannedAt: scannedAt || Date.now()
+    });
   }
 
   if (!candidates || candidates.length === 0) {
@@ -839,7 +850,7 @@ async function runHunterEngine(forceRefresh = false) {
   if (!forceRefresh) {
     const cached = await loadScanFromStorage();
     if (cached) {
-      renderOriginResults(cached.candidates, cached.filteredCount || 0, true);
+      renderOriginResults(cached.candidates, cached.filteredCount || 0, true, cached.timestamp);
       return;
     }
   }
@@ -906,10 +917,11 @@ async function runHunterEngine(forceRefresh = false) {
   // Keep top 8 verified origin candidates to eliminate cognitive overload
   const topCandidates = verifiedCandidates.slice(0, 8);
 
-  renderOriginResults(topCandidates, filteredFalsePositiveCount, false);
+  const scanStartedAt = Date.now();
+  renderOriginResults(topCandidates, filteredFalsePositiveCount, false, scanStartedAt);
 
   await saveScanToStorage({
-    timestamp: Date.now(),
+    timestamp: scanStartedAt,
     domain: currentApex,
     resolvedIp: currentResolvedIp,
     candidates: topCandidates,
