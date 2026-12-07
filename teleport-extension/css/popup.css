@@ -974,3 +974,55 @@ body.detached-mode {
   font-size: 9px;
   background: #111827;
 }
+
+/* TELEPORT ALL bar + front-end spoof identity badge */
+.teleport-all-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  background: #101a2e;
+  border: 1px solid #2b3956;
+  border-radius: 6px;
+}
+
+.btn-teleport-all {
+  flex: 1;
+  background: linear-gradient(135deg, #00e5ff, #7c4dff);
+  color: #05080f;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-teleport-all:hover {
+  filter: brightness(1.15);
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.6);
+}
+
+.spoof-badge {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.spoof-badge.spoof-on {
+  color: #00e676;
+  background: rgba(0, 230, 118, 0.08);
+  border: 1px solid rgba(0, 230, 118, 0.4);
+}
+
+.spoof-badge.spoof-off {
+  color: #ff9100;
+  background: rgba(255, 145, 0, 0.08);
+  border: 1px solid rgba(255, 145, 0, 0.35);
+}
