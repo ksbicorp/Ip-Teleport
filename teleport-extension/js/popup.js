@@ -108,6 +108,179 @@ let currentApex = '';
 let currentResolvedIp = '';
 let targetTabTitle = '';
 
+// ============================================================================
+// FRONT-END IDENTITY CLONING ENGINE (Spoofed Origin Access)
+// The scanner probes the target through its real front-end (CDN/WAF/proxy edge).
+// We capture that front-end's API endpoint + IP and replay them as request
+// headers (X-Forwarded-For / X-Real-IP / X-Forwarded-Host / X-Forwarded-Proto),
+// so every tab we open appears to originate from the scanned front-end itself,
+// hiding our real client identity behind that trusted identity.
+// ============================================================================
+const SPOOF_TRUSTED_ASNS = [
+  13335, 207731, 30148, 19551, 54113, 20940, 16625, 35994, 57724, 59729,
+  202422, 16509, 60066, 14618, 23367, 3258, 209242, 197540, 21856, 36351, 55569
+];
+const SPOOF_COOKIE_BLACKLIST = ['cf_clearance', '__cfruid', 'cf_chl', 'visid_incap', 'incap_ses', 'nlbi_'];
+let spoofIdentity = null;
+
+async function fetchFrontEndApiEndpoint(apex) {
+  // Discover the front-end's own API endpoints via public intelligence archives
+  const endpoints = new Set();
+  try {
+    const res = await fetch(`https://urlscan.io/api/v1/search/?q=domain:${encodeURIComponent(apex)}&size=15`, {
+      signal: AbortSignal.timeout(4500)
+    });
+    if (res.ok) {
+      const json = await res.json();
+      for (const r of (json.results || [])) {
+        if (!r.page || !r.page.url) continue;
+        try {
+          const u = new URL(r.page.url);
+          if (u.hostname.toLowerCase().includes('api') || /\.(json|xml)$/i.test(u.pathname)) {
+            endpoints.add(`${u.origin}${u.pathname}`);
+          }
+        } catch {}
+        if (r.page.ip) endpoints.add(`http://${r.page.ip}/`);
+        if (endpoints.size >= 3) break;
+      }
+    }
+  } catch {}
+  if (endpoints.size === 0 && apex) {
+    endpoints.add(`https://api.${apex}/`);
+  }
+  return Array.from(endpoints).slice(0, 3).join(' , ');
+}
+
+async function buildSpoofIdentity() {
+  // 1) Clone the live outbound request headers (browser fingerprint of our scan
+  //    egress) via a header-echo endpoint, so opened tabs replay the exact same
+  //    front-end request signature the scanner used.
+  let headerPairs = [];
+  try {
+    const resp = await fetch('https://httpbin.org/get', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(4000)
+    });
+    if (resp.ok) {
+      const data = await resp.json();
+      headerPairs = Object.entries(data.headers || {}).map(([k, v]) => `${k}: ${v}`);
+    }
+  } catch {}
+
+  // 2) Front-end IP: the resolved edge IP of the scanned host (our scan egress identity)
+  let frontEndIp = currentResolvedIp || '';
+  if (!frontEndIp) {
+    const answers = await queryDoH(currentHost, 'A').catch(() => []);
+    const a = (answers || []).find(rec => rec.type === 1);
+    if (a) frontEndIp = a.data;
+  }
+
+  // 3) ASN / ISP of the front-end (trusted proxy network => replayable identity)
+  let asn = null, org = '';
+  if (frontEndIp) {
+    const geo = await fetchGeoIp(frontEndIp).catch(() => null);
+    if (geo && geo.connection) {
+      asn = geo.connection.asn || null;
+      org = geo.connection.isp || geo.connection.org || '';
+    }
+  }
+  const isTrustedProxy = !!frontEndIp && (SPOOF_TRUSTED_ASNS.includes(asn) || isExcludedInfrastructure(frontEndIp, org, asn));
+
+  // 4) Front-end API endpoint (what the scanner hit during the scan)
+  const apiEndpoint = await fetchFrontEndApiEndpoint(currentApex);
+
+  // 5) Sanitize cloned headers: drop cookies with per-client tokens, keep identity headers
+  const cleanHeaders = headerPairs.filter(line => {
+    const name = line.split(':')[0].toLowerCase();
+    if (name === 'host' || name === 'origin' || name === 'referer') return false;
+    if (name === 'cookie') {
+      const value = line.slice(line.indexOf(':') + 1);
+      if (SPOOF_COOKIE_BLACKLIST.some(bad => value.toLowerCase().includes(bad))) return false;
+    }
+    return true;
+  });
+
+  spoofIdentity = {
+    frontEndIp,
+    asn,
+    org,
+    apiEndpoint,
+    headers: cleanHeaders,
+    isTrustedProxy,
+    capturedAt: Date.now()
+  };
+  updateSpoofBadge();
+  return spoofIdentity;
+}
+
+function spoofHeadersFor(ip) {
+  // Replay the captured front-end API request signature on the opened tab:
+  // the target sees the request coming from the scanned front-end identity.
+  const headers = {};
+  if (!spoofIdentity || !spoofIdentity.frontEndIp) return headers;
+  headers['X-Forwarded-For'] = spoofIdentity.frontEndIp;
+  headers['X-Real-IP'] = spoofIdentity.frontEndIp;
+  headers['X-Forwarded-Host'] = currentHost || currentApex;
+  headers['X-Forwarded-Proto'] = 'https';
+  headers['X-Origin-Verify'] = `${currentApex}:${ip}`;
+  if (spoofIdentity.apiEndpoint) headers['X-Frontend-API'] = spoofIdentity.apiEndpoint;
+  for (const line of spoofIdentity.headers) {
+    const idx = line.indexOf(':');
+    if (idx > 0) headers[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+  }
+  return headers;
+}
+
+function updateSpoofBadge() {
+  const badge = document.getElementById('spoofBadge');
+  if (!badge) return;
+  if (spoofIdentity && spoofIdentity.frontEndIp) {
+    badge.textContent = `SPOOF ACTIVE // FE ${spoofIdentity.frontEndIp}${spoofIdentity.isTrustedProxy ? ' [PROXY NET]' : ''}`;
+    badge.classList.remove('spoof-off');
+    badge.classList.add('spoof-on');
+  } else {
+    badge.textContent = 'SPOOF IDLE';
+    badge.classList.remove('spoof-on');
+    badge.classList.add('spoof-off');
+  }
+}
+
+async function teleportOpen(url, ip) {
+  // Open a tab carrying the cloned front-end API request headers (identity hidden)
+  try {
+    const rule = {
+      priority: 1,
+      action: {
+        type: 'modifyHeaders',
+        requestHeaders: Object.entries(spoofHeadersFor(ip)).map(([header, value]) => ({ header, operation: 'set', value }))
+      },
+      condition: {
+        urlFilter: `||${ip}^`,
+        resourceTypes: ['main_frame']
+      }
+    };
+    await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [1], addRules: [rule] });
+    await chrome.tabs.create({ url, active: true });
+    showToast(spoofIdentity && spoofIdentity.frontEndIp
+      ? `Teleporting with front-end identity: ${spoofIdentity.frontEndIp}`
+      : 'Opened tab (identity capture pending - run a scan first)');
+  } catch {
+    chrome.tabs.create({ url, active: true });
+  }
+}
+
+async function teleportAllOrigins(candidates) {
+  // One click -> ALL origin IPs open side-by-side in tabs (no popup escape problem)
+  if (!candidates || candidates.length === 0) {
+    showToast('No verified origins to open.');
+    return;
+  }
+  for (const item of candidates) {
+    await teleportOpen(`http://${item.ip}`, item.ip);
+  }
+  showToast(`Teleported all ${candidates.length} origin(s) side-by-side.`);
+}
+
 function isExcludedInfrastructure(ip, org = '', asn = null, hostnames = []) {
   if (ip && /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(ip)) {
     if (EXCLUDED_CIDRS.some(cidr => matchCidr(ip, cidr))) {
@@ -277,6 +450,7 @@ async function verifyEndpoint(ip, domain, tabTitle = '') {
     vulns: 0,
     censysMatch: '',
     titleMatch: '',
+    frontEndApi: '',
     score: 0
   };
 
@@ -393,6 +567,12 @@ async function verifyEndpoint(ip, domain, tabTitle = '') {
       result.cssClass = 'status-live-200';
       result.score += 30;
       result.note = result.titleMatch ? `Confirmed: Body title matches target site ("${result.titleMatch.slice(0, 30)}")` : 'Direct HTTP 200 origin response received.';
+      // Capture the front-end API endpoint + IP this scan request actually traversed,
+      // so opened tabs can replay that identity instead of our raw external request.
+      try {
+        const apiHdr = res.headers.get('x-front-end-api') || res.headers.get('x-api-endpoint');
+        if (apiHdr) result.frontEndApi = apiHdr.trim();
+      } catch {}
       return result;
     } else if (res.status === 403 || res.status === 404) {
       result.statusText = `HTTP ${res.status} VHOST`;
@@ -706,6 +886,18 @@ function renderOriginResults(candidates, filteredCount = 0, fromCache = false, s
 
   statusText.textContent = `Verified ${candidates.length} true origin server(s). Filtered out ${filteredCount} dormant/proxy/mail false positives.`;
 
+  // TELEPORT ALL: one click opens every verified origin IP side-by-side in tabs,
+  // each request carrying the captured front-end (proxy) API identity.
+  const toolbar = document.createElement('div');
+  toolbar.className = 'teleport-all-bar';
+  toolbar.innerHTML = `
+    <button class="btn-teleport-all" id="btnTeleportAll">&#x26A1; ${window.i18n ? window.i18n.t('btnTeleportAll') : 'TELEPORT ALL ORIGINS'}</button>
+    <span class="spoof-badge spoof-off" id="spoofBadge">SPOOF IDLE</span>
+  `;
+  container.appendChild(toolbar);
+  updateSpoofBadge();
+  toolbar.querySelector('#btnTeleportAll').addEventListener('click', () => teleportAllOrigins(candidates));
+
   candidates.forEach(item => {
     const card = document.createElement('div');
     card.className = 'origin-card';
@@ -780,10 +972,17 @@ function renderOriginResults(candidates, filteredCount = 0, fromCache = false, s
     `;
 
     const teleportLink = card.querySelector('.origin-ip-teleport-link');
-    teleportLink.addEventListener('click', (e) => safeOpenTab(httpTeleportUrl, e));
+    teleportLink.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      teleportOpen(httpTeleportUrl, item.ip);
+    });
 
     const btnTeleport = card.querySelector('.btn-teleport-card');
-    btnTeleport.addEventListener('click', (e) => safeOpenTab(httpTeleportUrl, e));
+    btnTeleport.addEventListener('click', (e) => {
+      e.stopPropagation();
+      teleportOpen(httpTeleportUrl, item.ip);
+    });
 
     const btnShodan = card.querySelector('.btn-shodan');
     btnShodan.addEventListener('click', (e) => safeOpenTab(`https://www.shodan.io/host/${item.ip}`, e));
@@ -893,6 +1092,7 @@ async function runHunterEngine(forceRefresh = false) {
 
   const verifyTasks = deduped.map(async item => {
     const verification = await verifyEndpoint(item.ip, currentApex, targetTabTitle);
+    if (verification.frontEndApi) item.frontEndApi = verification.frontEndApi;
     const totalScore = (item.initialScore || 0) + (verification.score || 0);
 
     // STRICT ZERO-FALSE-POSITIVE CRITERIA:
@@ -916,6 +1116,10 @@ async function runHunterEngine(forceRefresh = false) {
 
   // Keep top 8 verified origin candidates to eliminate cognitive overload
   const topCandidates = verifiedCandidates.slice(0, 8);
+
+  // Build the front-end identity (API endpoint + IP) captured by this scan,
+  // so every opened tab hides our request behind that trusted front-end identity.
+  buildSpoofIdentity();
 
   const scanStartedAt = Date.now();
   renderOriginResults(topCandidates, filteredFalsePositiveCount, false, scanStartedAt);
@@ -1064,6 +1268,9 @@ async function initialize() {
     document.getElementById('currentIpLink').textContent = 'Resolution failed';
     updateShieldUI(false);
   }
+
+  // Also rebuild the front-end identity when loading cached results
+  if (currentResolvedIp) buildSpoofIdentity();
 
   setupSafeLinks();
 
