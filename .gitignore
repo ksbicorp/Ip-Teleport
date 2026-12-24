@@ -1,0 +1,5 @@
+node_modules/
+repomix*.xml
+*.zip
+.DS_Store
+__pycache__/

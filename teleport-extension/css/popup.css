@@ -1026,3 +1026,18 @@ body.detached-mode {
   background: rgba(255, 145, 0, 0.08);
   border: 1px solid rgba(255, 145, 0, 0.35);
 }
+
+.lab-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  color: #7b8ba5;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lab-toggle input {
+  accent-color: #00e5ff;
+  margin: 0;
+}
