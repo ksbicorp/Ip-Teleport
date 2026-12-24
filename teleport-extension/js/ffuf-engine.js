@@ -1,10 +1,10 @@
 /**
  * IP-TELEPORT // Embedded In-Browser FFUF Engine (Zero-Install / Self-Contained)
  * Implements:
- * 1. High-concurrency worker pool (25 parallel threads)
+ * 1. Chunked concurrency pool (25 DoH queries in flight)
  * 2. Wildcard DNS Auto-Calibration (-ac mode) to filter wildcard false positives
- * 3. 500+ Curated High-Yield Origin & Backend Bypass Dictionary
- * 4. VirtualHost / Host Header Differential Testing
+ * 3. 255-entry curated origin/backend wordlist (this.wordlist below)
+ * 4. Hits feed the downstream ground-truth verifier in popup.js
  */
 
 class FfufEngine {
@@ -13,7 +13,7 @@ class FfufEngine {
     this.wildcardIps = new Set();
     this.hasWildcard = false;
 
-    // Top 500+ High-Yield Origin, Backend, Infrastructure & Bypass Wordlist
+    // Curated high-yield wordlist (255 entries; guarded by tests/ffuf.test.js)
     this.wordlist = [
       // Direct Origin Bypasses
       'origin', 'origin-www', 'origin-app', 'origin-prod', 'origin-staging', 'origin-api',
@@ -69,22 +69,32 @@ class FfufEngine {
     this.wildcardIps.clear();
     this.hasWildcard = false;
 
-    const canary1 = `ffuf-canary-${Math.random().toString(36).substring(2, 9)}.${apex}`;
-    const canary2 = `ffuf-canary-${Math.random().toString(36).substring(2, 9)}.${apex}`;
+    // Four canaries, counted: an IP only counts as wildcard when at least
+    // two independent canary answers contain it. Rotating wildcard pools
+    // therefore degrade to "unknown", and the downstream verifier is the
+    // backstop instead of a flood of false ffuf hits.
+    const canaries = Array.from({ length: 4 }, () =>
+      `ffuf-canary-${Math.random().toString(36).substring(2, 9)}.${apex}`);
+    const counts = new Map();
+    let responses = 0;
 
-    try {
-      const [res1, res2] = await Promise.all([
-        queryDoHFunc(canary1, 'A', 2500),
-        queryDoHFunc(canary2, 'A', 2500)
-      ]);
-
-      for (const rec of [...res1, ...res2]) {
-        if (rec.type === 1 && rec.data) {
-          this.wildcardIps.add(rec.data.trim());
-          this.hasWildcard = true;
-        }
+    const results = await Promise.allSettled(canaries.map(c => queryDoHFunc(c, 'A', 2500)));
+    for (const res of results) {
+      if (res.status !== 'fulfilled') continue;
+      responses++;
+      const seen = new Set();
+      for (const rec of res.value || []) {
+        if (rec.type === 1 && rec.data) seen.add(rec.data.trim());
       }
-    } catch {}
+      for (const ip of seen) counts.set(ip, (counts.get(ip) || 0) + 1);
+    }
+
+    for (const [ip, count] of counts.entries()) {
+      if (count >= 2 || responses <= 1) {
+        this.wildcardIps.add(ip);
+        this.hasWildcard = true;
+      }
+    }
 
     return {
       hasWildcard: this.hasWildcard,
@@ -120,7 +130,9 @@ class FfufEngine {
               }
 
               // Filter out known CDN/WAF/Mail provider IPs
-              if (ip && ip !== currentIp && !isExcludedFunc(ip) && /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(ip)) {
+              const coreApi = (typeof globalThis !== 'undefined' ? globalThis.TeleportCore : null);
+              const validIp = coreApi && coreApi.isIpv4 ? coreApi.isIpv4(ip) : /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(ip);
+              if (ip && ip !== currentIp && !isExcludedFunc(ip) && validIp) {
                 const hitItem = {
                   ip,
                   subdomain: fqdn,

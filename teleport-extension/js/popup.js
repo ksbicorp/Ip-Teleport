@@ -1,107 +1,10 @@
-function ipToInt(ip) {
-  return ip.split('.').reduce((acc, oct) => (acc << 8) + parseInt(oct, 10), 0) >>> 0;
-}
-
-function matchCidr(ip, cidr) {
-  try {
-    const [range, bits = 32] = cidr.split('/');
-    const mask = ~(2 ** (32 - parseInt(bits, 10)) - 1);
-    return (ipToInt(ip) & mask) === (ipToInt(range) & mask);
-  } catch {
-    return false;
-  }
-}
-
-// Official reverse proxy / CDN subnets
-const EXCLUDED_CIDRS = [
-  // Cloudflare IPv4 ranges
-  '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
-  '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20',
-  '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
-  '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22',
-  // DiamWall
-  '216.146.31.0/24',
-  // Sucuri
-  '192.124.249.0/24', '185.93.228.0/22',
-  // Incapsula/Imperva
-  '199.83.128.0/21', '107.154.0.0/16', '149.126.72.0/21', '45.60.0.0/16', '45.64.64.0/22',
-  // DDoS-Guard
-  '186.2.160.0/24', '190.115.16.0/20'
-];
-
-// CDNs, WAFs, and Third-Party Mail/SaaS ASNs that are NOT origin web servers
-const EXCLUDED_ASNS = [
-  // CDNs & WAFs
-  13335,  // Cloudflare
-  207731, // DiamWall
-  30148,  // Sucuri
-  19551,  // Incapsula/Imperva
-  54113,  // Fastly
-  20940, 16625, 35994, // Akamai
-  57724,  // DDoS-Guard
-  59729,  // StormWall
-  202422, // ArvanCloud
-  16509,  // Amazon CloudFront
-  60066,  // BunnyCDN
-  // Third-Party Mail & Cloud SaaS Providers (False Positive Sources)
-  15169, 396982, // Google LLC (Gmail, Google Workspace, G Suite)
-  8075, 8068, 8074, 8070, // Microsoft Corporation (Outlook, Office 365, Azure Front Door)
-  26496,  // GoDaddy Mail Services
-  32787,  // ProtonMail
-  26002,  // Zoho Corporation
-  13535,  // SendGrid / Twilio
-  14782,  // Mailgun Technologies
-  36459,  // GitHub Pages
-  133165, // Vercel
-  394161, // Shopify
-  13324   // Zendesk
-];
-
-const EXCLUDED_ORGS = [
-  'cloudflare', 'diamwall', 'sucuri', 'incapsula', 'imperva',
-  'fastly', 'akamai', 'ddos-guard', 'stormwall', 'blazingfast',
-  'qrator', 'variti', 'deflect', 'ovh anti-ddos', 'arvancloud',
-  'cloudfront', 'bunnycdn', 'keycdn', 'cachefly',
-  'google llc', 'google workspace', 'google mail', 'gmail',
-  'microsoft corporation', 'outlook', 'office 365', 'zoho mail',
-  'sendgrid', 'mailgun', 'shopify', 'zendesk', 'github, inc', 'vercel'
-];
-
-const EXCLUDED_HOST_SUFFIXES = [
-  'cloudflare.net', 'cloudflare.com', 'diamwall.com', 'sucuridns.com',
-  'incapdns.net', 'fastly.net', 'akamaitechnologies.com', 'ddos-guard.net',
-  'google.com', 'googlemail.com', '1e100.net', 'outlook.com', 'microsoft.com',
-  'zoho.com', 'mailgun.org', 'sendgrid.net', 'shopify.com', 'github.io',
-  'vercel.app', 'netlify.app', 'zendesk.com', 'statuspage.io', 'hubspot.com',
-  'cloudfront.net', 'b-cdn.net'
-];
-
-// Curated FFUF-style Subdomain Wordlist (Origin / Backend / Internal vectors)
-const FFUF_SUBDOMAIN_WORDLIST = [
-  'origin', 'direct', 'origin-www', 'origin-app', 'origin-prod', 'direct-connect',
-  'real', 'backend', 'cpanel', 'whm', 'mail', 'webmail', 'autodiscover',
-  'sip', 'vpn', 'staging', 'dev', 'test', 'api', 'admin', 'portal',
-  'edge', 'node', 'node1', 'node2', 'cluster', 'gw', 'router', 'fw',
-  'firewall', 'corp', 'internal', 'db', 'mysql', 'sql', 'redis', 'elastic',
-  'kibana', 'grafana', 'jenkins', 'git', 'gitlab', 'registry', 'auth',
-  'sso', 'idp', 'keycloak', 'status', 'monitor', 'nagios', 'zabbix',
-  'prometheus', 'cdn-origin', 'static-origin', 'media-origin', 'app-origin',
-  'web', 'www2', 'www1', 'm', 'mobile', 'static', 'assets', 'img',
-  'images', 'files', 'download', 'upload', 'backup', 'old', 'new',
-  'v1', 'v2', 'v3', 'beta', 'alpha', 'stage', 'stg', 'uat', 'sandbox',
-  'preview', 'demo', 'qa', 'int', 'intra', 'ext', 'secure', 'ssl',
-  'ssh', 'ftp', 'sftp', 'samba', 'nas', 'storage', 'cloud', 'dc',
-  'hub', 'relay', 'proxy', 'lb', 'loadbalancer', 'ingress', 'traefik',
-  'nginx', 'apache', 'haproxy', 'gateway', 'api-origin', 'api-prod',
-  'api-dev', 'api-stage', 'direct-origin', 'server', 'server1', 'server2',
-  'host', 'host1', 'ns1', 'ns2', 'ns3', 'dns', 'mx', 'smtp', 'pop',
-  'imap', 'vip', 'vip1', 'vip2', 'core', 'main', 'master', 'worker',
-  'pool', 'front', 'frontend', 'ws', 'websocket', 'live', 'stream',
-  'media', 'cdn', 'bastion', 'jump', 'gateway1', 'gw1', 'app1', 'app2',
-  'web1', 'web2', 'panel', 'manager', 'mgmt', 'control', 'remote',
-  'access', 'dialin', 'radius', 'ldap', 'ad', 'dc1', 'dc2', 'payment',
-  'checkout', 'shop', 'store', 'cart', 'secure-pay', 'billing', 'api2'
-];
+const TeleportCore = (typeof window !== 'undefined' && window.TeleportCore) || (typeof globalThis !== 'undefined' ? globalThis.TeleportCore : null) || {};
+const ipToInt = TeleportCore.ipToInt;
+const matchCidr = TeleportCore.matchCidr;
+const EXCLUDED_CIDRS = TeleportCore.EXCLUDED_CIDRS || [];
+const EXCLUDED_ASNS = TeleportCore.EXCLUDED_ASNS || [];
+const EXCLUDED_ORGS = TeleportCore.EXCLUDED_ORGS || [];
+const EXCLUDED_HOST_SUFFIXES = TeleportCore.EXCLUDED_HOST_SUFFIXES || [];
 
 let currentHost = '';
 let currentApex = '';
@@ -109,21 +12,40 @@ let currentResolvedIp = '';
 let targetTabTitle = '';
 
 // ============================================================================
-// FRONT-END IDENTITY CLONING ENGINE (Spoofed Origin Access)
-// The scanner probes the target through its real front-end (CDN/WAF/proxy edge).
-// We capture that front-end's API endpoint + IP and replay them as request
-// headers (X-Forwarded-For / X-Real-IP / X-Forwarded-Host / X-Forwarded-Proto),
-// so every tab we open appears to originate from the scanned front-end itself,
-// hiding our real client identity behind that trusted identity.
+// VIRTUAL-HOST HEADER HELPER
+// Opened origin tabs carry X-Forwarded-Host / X-Real-IP style headers naming
+// the scanned front-end. These do NOT change the TCP source IP and only
+// matter if the origin explicitly trusts them; the useful part is reaching
+// the right virtual host on a bare-IP origin. No header-echo service is
+// consulted any more (that added a third-party request on every scan for
+// headers Chrome sets itself).
 // ============================================================================
 const SPOOF_TRUSTED_ASNS = [
   13335, 207731, 30148, 19551, 54113, 20940, 16625, 35994, 57724, 59729,
   202422, 16509, 60066, 14618, 23367, 3258, 209242, 197540, 21856, 36351, 55569
 ];
-const SPOOF_COOKIE_BLACKLIST = ['cf_clearance', '__cfruid', 'cf_chl', 'visid_incap', 'incap_ses', 'nlbi_'];
 let spoofIdentity = null;
+let spoofBuildPromise = null;
+let spoofBuiltForKey = '';
+const frontEndApiCache = new Map();
+let spoofRuleCounter = 1000;
+const activeSpoofRuleIds = new Set();
+let allowPrivateTargets = false;
+let scanSourceStatus = {};
+
+function markSource(name, status, detail = '') {
+  scanSourceStatus[name] = { status, detail: String(detail || '') };
+}
+
+function sourceStatusSummary() {
+  const issues = Object.entries(scanSourceStatus)
+    .filter(([, v]) => v.status !== 'ok')
+    .map(([name, v]) => `${name}: ${v.status}${v.detail ? ` (${v.detail})` : ''}`);
+  return issues.length ? ` Source issues: ${issues.join('; ')}.` : '';
+}
 
 async function fetchFrontEndApiEndpoint(apex) {
+  if (frontEndApiCache.has(apex)) return frontEndApiCache.get(apex);
   // Discover the front-end's own API endpoints via public intelligence archives
   const endpoints = new Set();
   try {
@@ -148,25 +70,24 @@ async function fetchFrontEndApiEndpoint(apex) {
   if (endpoints.size === 0 && apex) {
     endpoints.add(`https://api.${apex}/`);
   }
-  return Array.from(endpoints).slice(0, 3).join(' , ');
+  const joined = Array.from(endpoints).slice(0, 3).join(' , ');
+  frontEndApiCache.set(apex, joined);
+  return joined;
 }
 
-async function buildSpoofIdentity() {
-  // 1) Clone the live outbound request headers (browser fingerprint of our scan
-  //    egress) via a header-echo endpoint, so opened tabs replay the exact same
-  //    front-end request signature the scanner used.
-  let headerPairs = [];
-  try {
-    const resp = await fetch('https://httpbin.org/get', {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(4000)
-    });
-    if (resp.ok) {
-      const data = await resp.json();
-      headerPairs = Object.entries(data.headers || {}).map(([k, v]) => `${k}: ${v}`);
-    }
-  } catch {}
+async function buildSpoofIdentity(force = false) {
+  const key = `${currentApex}|${currentResolvedIp || ''}`;
+  if (!force && spoofIdentity && spoofBuiltForKey === key) return spoofIdentity;
+  if (!force && spoofBuildPromise) return spoofBuildPromise;
+  spoofBuildPromise = buildSpoofIdentityInternal()
+    .then(identity => { spoofBuiltForKey = key; return identity; })
+    .finally(() => { spoofBuildPromise = null; });
+  return spoofBuildPromise;
+}
 
+async function buildSpoofIdentityInternal() {
+  // 1) Browser headers (UA etc.) are set by Chrome on the new tab itself;
+  //    no echo service is consulted.
   // 2) Front-end IP: the resolved edge IP of the scanned host (our scan egress identity)
   let frontEndIp = currentResolvedIp || '';
   if (!frontEndIp) {
@@ -189,16 +110,7 @@ async function buildSpoofIdentity() {
   // 4) Front-end API endpoint (what the scanner hit during the scan)
   const apiEndpoint = await fetchFrontEndApiEndpoint(currentApex);
 
-  // 5) Sanitize cloned headers: drop cookies with per-client tokens, keep identity headers
-  const cleanHeaders = headerPairs.filter(line => {
-    const name = line.split(':')[0].toLowerCase();
-    if (name === 'host' || name === 'origin' || name === 'referer') return false;
-    if (name === 'cookie') {
-      const value = line.slice(line.indexOf(':') + 1);
-      if (SPOOF_COOKIE_BLACKLIST.some(bad => value.toLowerCase().includes(bad))) return false;
-    }
-    return true;
-  });
+  const cleanHeaders = [];
 
   spoofIdentity = {
     frontEndIp,
@@ -214,8 +126,7 @@ async function buildSpoofIdentity() {
 }
 
 function spoofHeadersFor(ip) {
-  // Replay the captured front-end API request signature on the opened tab:
-  // the target sees the request coming from the scanned front-end identity.
+  // Virtual-host helper headers for the opened tab (see header comment).
   const headers = {};
   if (!spoofIdentity || !spoofIdentity.frontEndIp) return headers;
   headers['X-Forwarded-For'] = spoofIdentity.frontEndIp;
@@ -235,45 +146,70 @@ function updateSpoofBadge() {
   const badge = document.getElementById('spoofBadge');
   if (!badge) return;
   if (spoofIdentity && spoofIdentity.frontEndIp) {
-    badge.textContent = `SPOOF ACTIVE // FE ${spoofIdentity.frontEndIp}${spoofIdentity.isTrustedProxy ? ' [PROXY NET]' : ''}`;
+    badge.textContent = `VHOST HEADERS // FE ${spoofIdentity.frontEndIp}${spoofIdentity.isTrustedProxy ? ' [PROXY NET]' : ''}`;
     badge.classList.remove('spoof-off');
     badge.classList.add('spoof-on');
   } else {
-    badge.textContent = 'SPOOF IDLE';
+    badge.textContent = 'HEADERS IDLE';
     badge.classList.remove('spoof-on');
     badge.classList.add('spoof-off');
   }
 }
 
 async function teleportOpen(url, ip) {
-  // Open a tab carrying the cloned front-end API request headers (identity hidden)
+  if (!allowPrivateTargets && TeleportCore.isIpv4 && TeleportCore.isIpv4(ip) && !TeleportCore.isPublicIpv4(ip)) {
+    showToast(`Blocked non-public IP: ${ip} (enable lab toggle to override)`);
+    return;
+  }
   try {
-    const rule = {
-      priority: 1,
-      action: {
-        type: 'modifyHeaders',
-        requestHeaders: Object.entries(spoofHeadersFor(ip)).map(([header, value]) => ({ header, operation: 'set', value }))
-      },
-      condition: {
-        urlFilter: `||${ip}^`,
-        resourceTypes: ['main_frame']
+    if (!spoofIdentity && currentResolvedIp) {
+      await Promise.race([
+        buildSpoofIdentity().catch(() => null),
+        new Promise(resolve => setTimeout(resolve, 1500))
+      ]);
+    }
+    const headers = spoofHeadersFor(ip);
+    if (Object.keys(headers).length > 0) {
+      const ruleId = ++spoofRuleCounter;
+      const rule = {
+        id: ruleId,
+        priority: 1,
+        action: {
+          type: 'modifyHeaders',
+          requestHeaders: Object.entries(headers).map(([header, value]) => ({ header, operation: 'set', value }))
+        },
+        condition: {
+          urlFilter: `||${ip}^`,
+          resourceTypes: ['main_frame']
+        }
+      };
+      await chrome.declarativeNetRequest.updateSessionRules({ addRules: [rule] });
+      activeSpoofRuleIds.add(ruleId);
+      if (activeSpoofRuleIds.size > 50) {
+        const oldest = activeSpoofRuleIds.values().next().value;
+        activeSpoofRuleIds.delete(oldest);
+        try { await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [oldest] }); } catch {}
       }
-    };
-    await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [1], addRules: [rule] });
+    }
     await chrome.tabs.create({ url, active: true });
     showToast(spoofIdentity && spoofIdentity.frontEndIp
-      ? `Teleporting with front-end identity: ${spoofIdentity.frontEndIp}`
-      : 'Opened tab (identity capture pending - run a scan first)');
+      ? `Opened with virtual-host headers for ${currentApex}`
+      : 'Opened tab');
   } catch {
-    chrome.tabs.create({ url, active: true });
+    try { await chrome.tabs.create({ url, active: true }); } catch {}
   }
 }
 
 async function teleportAllOrigins(candidates) {
-  // One click -> ALL origin IPs open side-by-side in tabs (no popup escape problem)
   if (!candidates || candidates.length === 0) {
     showToast('No verified origins to open.');
     return;
+  }
+  if (activeSpoofRuleIds.size > 0) {
+    try {
+      await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: Array.from(activeSpoofRuleIds) });
+    } catch {}
+    activeSpoofRuleIds.clear();
   }
   for (const item of candidates) {
     await teleportOpen(`http://${item.ip}`, item.ip);
@@ -282,7 +218,7 @@ async function teleportAllOrigins(candidates) {
 }
 
 function isExcludedInfrastructure(ip, org = '', asn = null, hostnames = []) {
-  if (ip && /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(ip)) {
+  if (ip && (TeleportCore.isIpv4 ? TeleportCore.isIpv4(ip) : /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(ip))) {
     if (EXCLUDED_CIDRS.some(cidr => matchCidr(ip, cidr))) {
       return true;
     }
@@ -309,15 +245,7 @@ function isExcludedInfrastructure(ip, org = '', asn = null, hostnames = []) {
 }
 
 function extractApexDomain(hostname) {
-  if (!hostname) return '';
-  const parts = hostname.toLowerCase().split('.');
-  if (parts.length <= 2) return hostname;
-  const secondLevelTLDs = ['co.uk', 'com.tr', 'org.tr', 'gov.tr', 'edu.tr', 'net.tr', 'com.au', 'co.nz', 'co.jp', 'defesa.pt'];
-  const lastTwo = parts.slice(-2).join('.');
-  if (secondLevelTLDs.includes(lastTwo) && parts.length > 2) {
-    return parts.slice(-3).join('.');
-  }
-  return parts.slice(-2).join('.');
+  return TeleportCore.extractApexDomain ? TeleportCore.extractApexDomain(hostname) : (hostname || '');
 }
 
 function showToast(message) {
@@ -348,12 +276,10 @@ async function queryDoH(name, type = 'A', timeoutMs = 3200) {
       headers: { 'Accept': 'application/dns-json' },
       signal: controller.signal
     });
-    clearTimeout(timer);
-    if (!res.ok) return [];
+    if (!res.ok) throw new Error(`DoH HTTP ${res.status}`);
     const json = await res.json();
     return json.Answer || [];
   } catch {
-    clearTimeout(timer);
     try {
       const fallbackRes = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}`, {
         signal: AbortSignal.timeout(2800)
@@ -364,6 +290,8 @@ async function queryDoH(name, type = 'A', timeoutMs = 3200) {
       }
     } catch {}
     return [];
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -405,24 +333,26 @@ async function fetchCensysHost(ip) {
 
 // URLScan.io Public Search API (Keyless Historical)
 async function probeUrlscanHistory(apex, rawCandidates, currentIp) {
+  let found = 0;
   try {
     const res = await fetch(`https://urlscan.io/api/v1/search/?q=domain:${encodeURIComponent(apex)}&size=30`, {
       signal: AbortSignal.timeout(5000)
     });
-    if (!res.ok) return;
+    if (!res.ok) { markSource('URLScan', 'error', `HTTP ${res.status}`); return; }
     const json = await res.json();
     if (!json.results || !Array.isArray(json.results)) return;
 
     for (const r of json.results) {
       if (r.page && r.page.ip) {
         const ip = r.page.ip.trim();
-        if (ip && ip !== currentIp && !isExcludedInfrastructure(ip) && /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(ip)) {
+        if (ip && ip !== currentIp && !isExcludedInfrastructure(ip) && (TeleportCore.isIpv4 ? TeleportCore.isIpv4(ip) : /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(ip))) {
           let scanDate = 'Historical';
           if (r.task && r.task.time) {
             scanDate = r.task.time.slice(0, 10);
           }
           const srv = r.page.server ? ` [${r.page.server}]` : '';
           const ptr = r.page.ptr ? ` PTR: ${r.page.ptr}` : '';
+          found++;
           rawCandidates.push({
             ip,
             source: `URLScan Archive (${scanDate})${srv}${ptr}`,
@@ -433,10 +363,39 @@ async function probeUrlscanHistory(apex, rawCandidates, currentIp) {
         }
       }
     }
-  } catch {}
+  } catch (err) {
+    markSource('URLScan', 'error', err && err.message ? err.message : 'fetch failed');
+  }
+  if (!scanSourceStatus.URLScan) markSource('URLScan', 'ok', `${found} candidate(s)`);
 }
 
-// Ground Truth Verification Engine (Strict False-Positive Elimination)
+async function readBodyPrefix(res, maxBytes = 65536) {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    try { return await res.text(); } catch { return ''; }
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let out = '';
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      out += decoder.decode(value, { stream: true });
+      if (total >= maxBytes) {
+        try { await reader.cancel(); } catch {}
+        break;
+      }
+    }
+  } catch {
+    try { await reader.cancel(); } catch {}
+  }
+  return out;
+}
+
+// Ground-truth verification: heuristic scoring. Intel-only signals (stale
+// Shodan/Censys ports) never prove liveness by themselves.
 async function verifyEndpoint(ip, domain, tabTitle = '') {
   const result = {
     statusText: 'FILTERED / DORMANT',
@@ -459,6 +418,14 @@ async function verifyEndpoint(ip, domain, tabTitle = '') {
     result.statusText = 'WAF/CDN PROXY';
     result.cssClass = 'status-vhost-403';
     result.note = 'Excluded: IP belongs to Cloudflare/WAF/Proxy subnet.';
+    return result;
+  }
+
+  if (!allowPrivateTargets && TeleportCore.isPublicIpv4 && TeleportCore.isIpv4(ip) && !TeleportCore.isPublicIpv4(ip)) {
+    result.isExcluded = true;
+    result.statusText = 'NON-PUBLIC IP';
+    result.cssClass = 'status-offline';
+    result.note = 'Filtered: candidate is not a public unicast IPv4 address. Enable the lab toggle to probe non-public ranges.';
     return result;
   }
 
@@ -522,9 +489,11 @@ async function verifyEndpoint(ip, domain, tabTitle = '') {
   result.openPorts = portsArr;
 
   const webPorts = portsArr.filter(p => [80, 443, 8080, 8443, 8000, 8888, 3000, 5000].includes(p));
+  result.intelWebPorts = webPorts;
   if (webPorts.length > 0) {
-    result.isDormant = false;
-    result.score += 20;
+    // Historical intel only: worth a few points, never enough to call a
+    // dead host live. Liveness requires a direct probe below.
+    result.score += 5;
   }
 
   // Active HTTP Probe & Content Fingerprint Match
@@ -547,14 +516,20 @@ async function verifyEndpoint(ip, domain, tabTitle = '') {
 
     // Read partial body to check for HTML Title match
     try {
-      const text = await res.text();
+      const text = await readBodyPrefix(res);
       const match = text.match(/<title[^>]*>([^<]+)<\/title>/i);
       if (match && match[1]) {
         const candidateTitle = match[1].trim();
         result.server = result.server ? `${result.server} | "${candidateTitle.slice(0, 30)}"` : `"${candidateTitle.slice(0, 35)}"`;
         
-        // If candidate title contains domain or matches active tab title
-        if (candidateTitle.toLowerCase().includes(domain.toLowerCase()) || (tabTitle && candidateTitle.toLowerCase().includes(tabTitle.slice(0, 15).toLowerCase()))) {
+        // Confirm only on a full apex-domain mention or a full, non-generic
+        // tab-title match. A 15-char slice ("Welcome", "Home...") confirms anything.
+        const normalizedTabTitle = (tabTitle || '').trim().toLowerCase();
+        const genericTabTitles = new Set(['home', 'welcome', 'welcome to nginx!', 'index', 'default page', 'under construction', 'apache2 ubuntu default page']);
+        const tabTitleMatches = normalizedTabTitle.length >= 12
+          && !genericTabTitles.has(normalizedTabTitle)
+          && candidateTitle.toLowerCase().includes(normalizedTabTitle);
+        if (candidateTitle.toLowerCase().includes(domain.toLowerCase()) || tabTitleMatches) {
           result.titleMatch = candidateTitle;
           result.isConfirmedOrigin = true;
           result.score += 45;
@@ -566,7 +541,7 @@ async function verifyEndpoint(ip, domain, tabTitle = '') {
       result.statusText = 'HTTP 200 OK';
       result.cssClass = 'status-live-200';
       result.score += 30;
-      result.note = result.titleMatch ? `Confirmed: Body title matches target site ("${result.titleMatch.slice(0, 30)}")` : 'Direct HTTP 200 origin response received.';
+      result.note = result.titleMatch ? `Confirmed: Body title matches target site ("${result.titleMatch.slice(0, 30)}")` : 'Direct HTTP 200 response (could be a default vhost; not title-confirmed).';
       // Capture the front-end API endpoint + IP this scan request actually traversed,
       // so opened tabs can replay that identity instead of our raw external request.
       try {
@@ -577,26 +552,26 @@ async function verifyEndpoint(ip, domain, tabTitle = '') {
     } else if (res.status === 403 || res.status === 404) {
       result.statusText = `HTTP ${res.status} VHOST`;
       result.cssClass = 'status-vhost-403';
-      result.score += 25;
-      result.note = `VirtualHost active. Server rejects direct IP access without Host: ${domain}`;
+      result.score += 10;
+      result.note = `HTTP ${res.status} on bare IP. Weak signal only (no Host-header differential test run).`;
       return result;
     } else if (res.status >= 300 && res.status < 400) {
       result.statusText = `HTTP ${res.status} REDIR`;
       result.cssClass = 'status-redirect';
-      result.score += 20;
+      result.score += 8;
       result.note = 'Origin web server redirected request.';
       return result;
     } else {
       result.statusText = `HTTP ${res.status}`;
       result.cssClass = 'status-vhost-403';
-      result.score += 15;
-      result.note = `Origin daemon responded with status code ${res.status}.`;
+      result.score += 5;
+      result.note = `Server responded with status code ${res.status} (weak signal).`;
       return result;
     }
   } catch {}
 
-  // HTTPS Probe
-  const startTime = Date.now();
+  // HTTPS probe (no-cors: success only means a TLS endpoint answered).
+  // A fast failure is NOT evidence of a live TLS vhost, so timing is not scored.
   try {
     await fetch(`https://${ip}/`, {
       method: 'GET',
@@ -609,22 +584,16 @@ async function verifyEndpoint(ip, domain, tabTitle = '') {
     result.cssClass = 'status-live-200';
     result.note = 'TLS port 443 active and responding.';
     return result;
-  } catch (err) {
-    const elapsed = Date.now() - startTime;
-    if (elapsed < 1800) {
-      result.isDormant = false;
-      result.score += 20;
-      result.statusText = 'TLS 443 VHOST';
-      result.cssClass = 'status-vhost-403';
-      result.note = `TLS port 443 active (SSL CN Mismatch). Origin requires Host: ${domain}`;
-      return result;
-    }
+  } catch {
+    result.note = 'HTTPS probe failed; TLS liveness not assumed.';
   }
 
   if (webPorts.length > 0) {
-    result.statusText = `PORT ${webPorts.slice(0, 3).join('/')} LIVE`;
-    result.cssClass = 'status-live-200';
-    result.note = `Active web daemon verified via Shodan/Censys. Host header: ${domain}`;
+    result.statusText = result.isConfirmedOrigin
+      ? `INTEL/CENSYS ONLY (PORT ${webPorts.slice(0, 3).join('/')})`
+      : `INTEL PORT ${webPorts.slice(0, 3).join('/')} (UNVERIFIED)`;
+    result.cssClass = 'status-offline';
+    result.note = `Historical intel lists web port(s) ${webPorts.slice(0, 3).join(', ')} but direct HTTP/HTTPS probes failed. Host header: ${domain}`;
   }
 
   return result;
@@ -662,11 +631,12 @@ function setCopyButton(button, textToCopy, toastMsg = 'Copied to clipboard') {
 }
 
 async function probeRobtexPdns(apex, rawCandidates, currentIp) {
+  let found = 0;
   try {
     const res = await fetch(`https://freeapi.robtex.com/pdns/forward/${encodeURIComponent(apex)}`, {
       signal: AbortSignal.timeout(5000)
     });
-    if (!res.ok) return;
+    if (!res.ok) { markSource('Robtex PDNS', 'error', `HTTP ${res.status}`); return; }
     const text = await res.text();
     const lines = text.split('\n');
     for (const line of lines) {
@@ -675,12 +645,13 @@ async function probeRobtexPdns(apex, rawCandidates, currentIp) {
         const record = JSON.parse(line);
         if (record.rrtype === 'A' && record.rrdata) {
           const ip = record.rrdata.trim();
-          if (ip && ip !== currentIp && !isExcludedInfrastructure(ip) && /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(ip)) {
+          if (ip && ip !== currentIp && !isExcludedInfrastructure(ip) && (TeleportCore.isIpv4 ? TeleportCore.isIpv4(ip) : /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(ip))) {
             let dateStr = 'Historical';
             if (record.time_first) {
               const d = new Date(record.time_first * 1000);
               dateStr = d.toISOString().split('T')[0];
             }
+            found++;
             rawCandidates.push({
               ip,
               source: `Robtex PDNS Archive (${dateStr})`,
@@ -692,24 +663,29 @@ async function probeRobtexPdns(apex, rawCandidates, currentIp) {
         }
       } catch {}
     }
-  } catch {}
+  } catch (err) {
+    markSource('Robtex PDNS', 'error', err && err.message ? err.message : 'fetch failed');
+  }
+  if (!scanSourceStatus['Robtex PDNS']) markSource('Robtex PDNS', 'ok', `${found} candidate(s)`);
 }
 
 async function probeHackerTarget(apex, rawCandidates, currentIp) {
+  let found = 0;
   try {
     const res = await fetch(`https://api.hackertarget.com/hostsearch/?q=${encodeURIComponent(apex)}`, {
       signal: AbortSignal.timeout(4500)
     });
-    if (!res.ok) return;
+    if (!res.ok) { markSource('HackerTarget', 'error', `HTTP ${res.status}`); return; }
     const text = await res.text();
-    if (text.includes('API count exceeded')) return;
+    if (text.includes('API count exceeded')) { markSource('HackerTarget', 'limited', 'API quota message'); return; }
     const lines = text.split('\n');
     for (const line of lines) {
       const parts = line.split(',');
       if (parts.length >= 2) {
         const h = parts[0].trim();
         const ip = parts[1].trim();
-        if (ip && ip !== currentIp && !isExcludedInfrastructure(ip) && /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(ip)) {
+        if (ip && ip !== currentIp && !isExcludedInfrastructure(ip) && (TeleportCore.isIpv4 ? TeleportCore.isIpv4(ip) : /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/.test(ip))) {
+          found++;
           rawCandidates.push({
             ip,
             source: `Passive DNS: ${h || apex}`,
@@ -719,13 +695,16 @@ async function probeHackerTarget(apex, rawCandidates, currentIp) {
         }
       }
     }
-  } catch {}
+  } catch (err) {
+    markSource('HackerTarget', 'error', err && err.message ? err.message : 'fetch failed');
+  }
+  if (!scanSourceStatus.HackerTarget) markSource('HackerTarget', 'ok', `${found} candidate(s)`);
 }
 
 // High-speed Embedded FFUF Engine (Zero External Dependencies, -ac Auto-Calibrated)
 async function probeFfufSubdomains(apex, rawCandidates, currentIp) {
   if (window.embeddedFfuf) {
-    await window.embeddedFfuf.runFuzz(
+    const hits = await window.embeddedFfuf.runFuzz(
       apex,
       queryDoH,
       isExcludedInfrastructure,
@@ -740,7 +719,10 @@ async function probeFfufSubdomains(apex, rawCandidates, currentIp) {
         rawCandidates.push(hit);
       }
     );
+    markSource('FFUF', 'ok', `${hits.length} hit(s)`);
+    return hits;
   }
+  markSource('FFUF', 'error', 'engine unavailable');
 }
 
 // MX and SPF record analysis with third-party SaaS rejection
@@ -751,6 +733,7 @@ async function probeMxAndSpf(apex, rawCandidates, currentIp) {
     'barracuda', 'pphosted', 'trendmicro', 'mandrill', 'postmark'
   ];
 
+  let found = 0;
   const mxAnswers = await queryDoH(apex, 'MX', 3500);
   for (const record of mxAnswers) {
     if (record.type === 15) {
@@ -767,7 +750,7 @@ async function probeMxAndSpf(apex, rawCandidates, currentIp) {
         if (ipRec.type === 1) {
           const ip = ipRec.data;
           if (ip && ip !== currentIp && !isExcludedInfrastructure(ip)) {
-            rawCandidates.push({
+            found++; rawCandidates.push({
               ip,
               source: `Self-Hosted MX: ${mxHost}`,
               confidence: 'HIGH',
@@ -789,7 +772,7 @@ async function probeMxAndSpf(apex, rawCandidates, currentIp) {
           for (const m of matches) {
             const rawIp = m.replace('ip4:', '').split('/')[0];
             if (rawIp && rawIp !== currentIp && !isExcludedInfrastructure(rawIp)) {
-              rawCandidates.push({
+              found++; rawCandidates.push({
                 ip: rawIp,
                 source: `SPF Direct IP (${m})`,
                 confidence: 'CRITICAL',
@@ -801,18 +784,24 @@ async function probeMxAndSpf(apex, rawCandidates, currentIp) {
       }
     }
   }
+  markSource('MX/SPF', 'ok', `${found} candidate(s); ${mxAnswers.length} MX, ${txtAnswers.length} TXT answer(s)`);
+
 }
 
 async function probeCrtSh(apex, rawCandidates, currentIp) {
+  let found = 0;
+  let truncated = false;
+  let queriedHosts = 0;
   try {
     const res = await fetch(`https://crt.sh/?q=%.${encodeURIComponent(apex)}&output=json`, {
       signal: AbortSignal.timeout(5000)
     });
-    if (!res.ok) return;
+    if (!res.ok) { markSource('crt.sh SAN', 'error', `HTTP ${res.status}`); return; }
     const certs = await res.json();
-    if (!Array.isArray(certs)) return;
+    if (!Array.isArray(certs)) { markSource('crt.sh SAN', 'error', 'non-array response'); return; }
 
     const uniqueHosts = new Set();
+    truncated = certs.length > 150;
     for (const cert of certs.slice(0, 150)) {
       if (cert.name_value) {
         const names = cert.name_value.split('\n');
@@ -827,12 +816,15 @@ async function probeCrtSh(apex, rawCandidates, currentIp) {
     }
 
     const hostList = Array.from(uniqueHosts).slice(0, 25);
+    queriedHosts = hostList.length;
+    truncated = truncated || uniqueHosts.size > 25;
     const tasks = hostList.map(async host => {
       const answers = await queryDoH(host, 'A', 3000);
       for (const rec of answers) {
         if (rec.type === 1) {
           const ip = rec.data;
           if (ip && ip !== currentIp && !isExcludedInfrastructure(ip)) {
+            found++;
             rawCandidates.push({
               ip,
               source: `SSL Certificate SAN: ${host}`,
@@ -844,7 +836,10 @@ async function probeCrtSh(apex, rawCandidates, currentIp) {
       }
     });
     await Promise.allSettled(tasks);
-  } catch {}
+  } catch (err) {
+    markSource('crt.sh SAN', 'error', err && err.message ? err.message : 'fetch failed');
+  }
+  if (!scanSourceStatus['crt.sh SAN']) markSource('crt.sh SAN', 'ok', `${found} candidate(s) from ${queriedHosts} host(s)${truncated ? ' (truncated)' : ''}`);
 }
 
 function renderOriginResults(candidates, filteredCount = 0, fromCache = false, scannedAt = null) {
@@ -869,12 +864,13 @@ function renderOriginResults(candidates, filteredCount = 0, fromCache = false, s
       tabTitle: targetTabTitle,
       filteredCount,
       fromCache,
-      scannedAt: scannedAt || Date.now()
+      scannedAt: scannedAt || Date.now(),
+      sourceStatus: scanSourceStatus
     });
   }
 
   if (!candidates || candidates.length === 0) {
-    statusText.textContent = `Strict verification completed. No live origin passed zero-false-positive checks. (${filteredCount} dormant/proxy/mail IPs filtered out).`;
+    statusText.textContent = `Strict verification completed. No live origin passed zero-false-positive checks. (${filteredCount} dormant/proxy/mail IPs filtered out).${sourceStatusSummary()}`;
     container.innerHTML = `
       <div class="no-origins-found">
         No direct unshielded origin IP verified on active vectors.<br>
@@ -884,7 +880,7 @@ function renderOriginResults(candidates, filteredCount = 0, fromCache = false, s
     return;
   }
 
-  statusText.textContent = `Verified ${candidates.length} true origin server(s). Filtered out ${filteredCount} dormant/proxy/mail false positives.`;
+  statusText.textContent = `Verified ${candidates.length} true origin server(s). Filtered out ${filteredCount} dormant/proxy/mail false positives.${sourceStatusSummary()}`;
 
   // TELEPORT ALL: one click opens every verified origin IP side-by-side in tabs,
   // each request carrying the captured front-end (proxy) API identity.
@@ -892,11 +888,13 @@ function renderOriginResults(candidates, filteredCount = 0, fromCache = false, s
   toolbar.className = 'teleport-all-bar';
   toolbar.innerHTML = `
     <button class="btn-teleport-all" id="btnTeleportAll">&#x26A1; ${window.i18n ? window.i18n.t('btnTeleportAll') : 'TELEPORT ALL ORIGINS'}</button>
-    <span class="spoof-badge spoof-off" id="spoofBadge">SPOOF IDLE</span>
+    <span class="spoof-badge spoof-off" id="spoofBadge">HEADERS IDLE</span>
   `;
   container.appendChild(toolbar);
   updateSpoofBadge();
   toolbar.querySelector('#btnTeleportAll').addEventListener('click', () => teleportAllOrigins(candidates));
+
+  const esc = (v) => (TeleportCore.escapeHtml ? TeleportCore.escapeHtml(v) : String(v == null ? '' : v));
 
   candidates.forEach(item => {
     const card = document.createElement('div');
@@ -905,29 +903,30 @@ function renderOriginResults(candidates, filteredCount = 0, fromCache = false, s
     let confBadgeClass = 'conf-med';
     let confBadgeText = item.confidence;
 
-    if (item.verification.isConfirmedOrigin || item.totalScore >= 70) {
+    const cappedScore = Math.min(100, Math.max(0, Math.round(Number(item.totalScore) || 0)));
+    if (item.verification.isConfirmedOrigin || cappedScore >= 70) {
       confBadgeClass = 'conf-confirmed';
-      confBadgeText = item.verification.censysMatch ? 'CONFIRMED ORIGIN' : '100% VERIFIED';
-    } else if (item.totalScore >= 40) {
+      confBadgeText = item.verification.censysMatch ? 'CONFIRMED ORIGIN' : 'HIGH CONFIDENCE';
+    } else if (cappedScore >= 40) {
       confBadgeClass = 'conf-critical';
-      confBadgeText = `${item.totalScore}% PROBABILITY`;
+      confBadgeText = `${cappedScore}% PROBABILITY`;
     } else {
       confBadgeClass = 'conf-high';
-      confBadgeText = `${item.totalScore}% VERIFIED`;
+      confBadgeText = `${cappedScore}% CONFIDENCE`;
     }
 
     const httpTeleportUrl = `http://${item.ip}`;
     const curlCommand = `curl -k -v --resolve ${currentApex}:443:${item.ip} https://${currentApex}/`;
     const hostsEntry = `${item.ip} ${currentApex} www.${currentApex}`;
-    const psCmd = `powershell -Command "Add-Content -Path 'C:\\Windows\\System32\\drivers\\etc\\hosts' -Value '\`n${item.ip} ${currentApex} www.${currentApex}'"`;
+    const psCmd = `powershell -Command "Add-Content -Path 'C:\\Windows\\System32\\drivers\\etc\\hosts' -Value '${item.ip} ${currentApex} www.${currentApex}'"`;
 
     let portsHtml = '';
     if (item.verification && item.verification.openPorts && item.verification.openPorts.length > 0) {
-      const portBadges = item.verification.openPorts.slice(0, 8).map(p => `<span class="card-port-tag">${p}</span>`).join(' ');
+      const portBadges = item.verification.openPorts.slice(0, 8).map(p => `<span class="card-port-tag">${esc(p)}</span>`).join(' ');
       portsHtml = `
         <div class="card-shodan-ports">
           PORTS: ${portBadges} ${item.verification.vulns > 0 ? `<span style="color:#ff1744;font-weight:bold;">[${item.verification.vulns} VULNS]</span>` : ''}
-          ${item.verification.censysMatch ? `<span class="censys-match-badge">[CENSYS MATCH: ${item.verification.censysMatch}]</span>` : ''}
+          ${item.verification.censysMatch ? `<span class="censys-match-badge">[CENSYS MATCH: ${esc(item.verification.censysMatch)}]</span>` : ''}
           ${item.verification.titleMatch ? `<span class="censys-match-badge" style="color:#00e676;border-color:rgba(0,230,118,0.4)">[TITLE MATCH]</span>` : ''}
         </div>
       `;
@@ -935,32 +934,32 @@ function renderOriginResults(candidates, filteredCount = 0, fromCache = false, s
 
     let dateBadge = '';
     if (item.historicalDate) {
-      dateBadge = `<span class="badge-date">SEEN: ${item.historicalDate}</span>`;
+      dateBadge = `<span class="badge-date">SEEN: ${esc(item.historicalDate)}</span>`;
     }
 
     card.innerHTML = `
       <div class="origin-card-top">
-        <a class="origin-ip-teleport-link" href="${httpTeleportUrl}">
-          <span class="teleport-icon">&#x26A1;</span> ${item.ip}
+        <a class="origin-ip-teleport-link" href="${esc(httpTeleportUrl)}">
+          <span class="teleport-icon">&#x26A1;</span> ${esc(item.ip)}
         </a>
         <div class="top-badges">
           ${dateBadge}
-          <span class="http-status-badge ${item.verification.cssClass}">${item.verification.statusText}</span>
-          <span class="confidence-badge ${confBadgeClass}">${confBadgeText}</span>
+          <span class="http-status-badge ${esc(item.verification.cssClass)}">${esc(item.verification.statusText)}</span>
+          <span class="confidence-badge ${confBadgeClass}">${esc(confBadgeText)}</span>
         </div>
       </div>
       <div class="origin-vector">
-        VECTOR: <span class="vector-source">${item.source}</span>
+        VECTOR: <span class="vector-source">${esc(item.source)}</span>
       </div>
       ${portsHtml}
       <div class="verification-note ${item.verification.cssClass === 'status-live-200' ? 'note-ok' : ''}">
-        ${item.verification.note}
+        ${esc(item.verification.note)}
       </div>
       <div class="origin-card-actions">
         <button class="btn-teleport btn-teleport-card">${window.i18n ? window.i18n.t('btnOpenIp') : 'OPEN IP'}</button>
         <button class="btn-action-sm btn-curl" title="Copy cURL command with --resolve flag (Bypasses VirtualHost & Cloudflare)">CURL</button>
         <button class="btn-action-sm btn-hosts" title="Copy hosts file line: IP domain">HOSTS</button>
-        <button class="btn-action-sm btn-cmd" title="Copy PowerShell 1-liner to append to Windows hosts file">${window.i18n ? window.i18n.t('btnCmd') : '1-CMD'}</button>
+        <button class="btn-action-sm btn-cmd" title="Copy PowerShell 1-liner to append to Windows hosts file (run elevated)">${window.i18n ? window.i18n.t('btnCmd') : '1-CMD'}</button>
         <button class="btn-action-sm btn-censys">CENSYS</button>
         <button class="btn-action-sm btn-shodan">SHODAN</button>
         <button class="btn-action-sm btn-vt" title="VirusTotal IP intelligence">VT</button>
@@ -1064,6 +1063,7 @@ async function runHunterEngine(forceRefresh = false) {
     </div>
   `;
 
+  scanSourceStatus = {};
   const rawCandidates = [];
 
   // Multi-engine parallel harvest
@@ -1078,26 +1078,39 @@ async function runHunterEngine(forceRefresh = false) {
 
   statusText.textContent = 'Applying strict Ground-Truth verification & filtering dormant/proxy false positives...';
 
-  const seen = new Set();
-  const deduped = [];
+  // Dedup by IP but keep every vector that produced it: first-writer-wins
+  // used to discard corroborating sources and skew the dashboard/evidence.
+  const byIp = new Map();
   for (const c of rawCandidates) {
-    if (!seen.has(c.ip)) {
-      seen.add(c.ip);
-      deduped.push(c);
+    const existing = byIp.get(c.ip);
+    if (!existing) {
+      byIp.set(c.ip, { ...c, sources: Array.from(new Set([c.source, ...(c.sources || [])])) });
+    } else {
+      existing.sources = Array.from(new Set([...(existing.sources || []), c.source, ...(c.sources || [])]));
+      existing.source = existing.sources.join(' + ');
+      existing.initialScore = Math.max(existing.initialScore || 0, c.initialScore || 0);
+      if (c.historicalDate && !existing.historicalDate) existing.historicalDate = c.historicalDate;
     }
   }
+  const deduped = Array.from(byIp.values());
 
   const verifiedCandidates = [];
   let filteredFalsePositiveCount = 0;
 
-  const verifyTasks = deduped.map(async item => {
+  const publicCandidates = deduped.filter(item => {
+    if (allowPrivateTargets || !TeleportCore.isPublicIpv4 || TeleportCore.isPublicIpv4(item.ip) || TeleportCore.isIpv4 && !TeleportCore.isIpv4(item.ip)) return true;
+    filteredFalsePositiveCount++;
+    return false;
+  });
+
+  const verifyOne = async item => {
     const verification = await verifyEndpoint(item.ip, currentApex, targetTabTitle);
     if (verification.frontEndApi) item.frontEndApi = verification.frontEndApi;
-    const totalScore = (item.initialScore || 0) + (verification.score || 0);
+    const totalScore = TeleportCore.clampScore ? TeleportCore.clampScore((item.initialScore || 0) + (verification.score || 0)) : Math.min(100, (item.initialScore || 0) + (verification.score || 0));
 
-    // STRICT ZERO-FALSE-POSITIVE CRITERIA:
-    // Drop if excluded (WAF/CDN/Shared Mail) OR dormant (dead host) OR score < 30 (unverified noise)
-    if (verification.isExcluded || verification.isDormant || (!verification.isConfirmedOrigin && totalScore < 30)) {
+    // Drop excluded infra, dormant candidates without a strong association
+    // (Censys/title confirmation), and live-but-weak noise below score 30.
+    if (verification.isExcluded || (verification.isDormant && !verification.isConfirmedOrigin) || (!verification.isConfirmedOrigin && totalScore < 30)) {
       filteredFalsePositiveCount++;
       return;
     }
@@ -1107,9 +1120,16 @@ async function runHunterEngine(forceRefresh = false) {
       verification,
       totalScore
     });
-  });
+  };
 
-  await Promise.allSettled(verifyTasks);
+  // Bounded verification concurrency: unbounded fan-out (4 requests per
+  // candidate) reads as a burst on every provider and starves the popup.
+  // Six at a time keeps progress visible and providers calm; final order
+  // comes from sorting by score anyway.
+  for (let i = 0; i < publicCandidates.length; i += 6) {
+    await Promise.allSettled(publicCandidates.slice(i, i + 6).map(verifyOne));
+    statusText.textContent = `Verifying candidates ${Math.min(i + 6, publicCandidates.length)}/${publicCandidates.length}...${sourceStatusSummary()}`;
+  }
 
   // Sort by highest score first (Definitive Origins on top)
   verifiedCandidates.sort((a, b) => b.totalScore - a.totalScore);
@@ -1121,11 +1141,11 @@ async function runHunterEngine(forceRefresh = false) {
   // so every opened tab hides our request behind that trusted front-end identity.
   buildSpoofIdentity();
 
-  const scanStartedAt = Date.now();
-  renderOriginResults(topCandidates, filteredFalsePositiveCount, false, scanStartedAt);
+  const scanCompletedAt = Date.now();
+  renderOriginResults(topCandidates, filteredFalsePositiveCount, false, scanCompletedAt);
 
   await saveScanToStorage({
-    timestamp: scanStartedAt,
+    timestamp: scanCompletedAt,
     domain: currentApex,
     resolvedIp: currentResolvedIp,
     candidates: topCandidates,
@@ -1191,24 +1211,32 @@ async function initialize() {
   document.getElementById('linkSecurityTrails').href = `https://securitytrails.com/domain/${encodeURIComponent(currentApex)}/history/a`;
 
   const answers = await queryDoH(currentHost, 'A');
-  if (answers.length > 0 && answers[0].type === 1) {
-    currentResolvedIp = answers[0].data;
+  const aAnswer = answers.find(rec => rec.type === 1);
+  if (aAnswer) {
+    currentResolvedIp = aAnswer.data;
   } else {
-    try {
-      const geoRes = await fetch(`https://geonet.shodan.io/api/dns/${encodeURIComponent(currentHost)}`);
-      if (geoRes.ok) {
-        const geoData = await geoRes.json();
-        if (geoData.answers && geoData.answers.length > 0) {
-          currentResolvedIp = geoData.answers[0].value;
+    // A-only hosts are not the whole Internet: fall back to AAAA instead of
+    // reporting a resolution failure (or worse, a false DIRECT EXPOSED).
+    const aaaaAnswers = await queryDoH(currentHost, 'AAAA');
+    const aaaaAnswer = aaaaAnswers.find(rec => rec.type === 28);
+    if (aaaaAnswer) {
+      currentResolvedIp = aaaaAnswer.data;
+    } else {
+      try {
+        const geoRes = await fetch(`https://geonet.shodan.io/api/dns/${encodeURIComponent(currentHost)}`);
+        if (geoRes.ok) {
+          const geoData = await geoRes.json();
+          if (geoData.answers && geoData.answers.length > 0) {
+            currentResolvedIp = geoData.answers[0].value;
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }
   }
-
   if (currentResolvedIp) {
     const ipLink = document.getElementById('currentIpLink');
     ipLink.textContent = currentResolvedIp;
-    ipLink.href = `http://${currentResolvedIp}`;
+    ipLink.href = currentResolvedIp.includes(':') ? `http://[${currentResolvedIp}]` : `http://${currentResolvedIp}`;
     setCopyButton(document.getElementById('btnCopyCurrentIp'), currentResolvedIp, 'Copied Current IP');
 
     const geoData = await fetchGeoIp(currentResolvedIp);
@@ -1266,13 +1294,31 @@ async function initialize() {
 
   } else {
     document.getElementById('currentIpLink').textContent = 'Resolution failed';
-    updateShieldUI(false);
+    const shieldContainer = document.getElementById('shieldStatus');
+    if (shieldContainer) {
+      shieldContainer.className = 'header-status';
+      document.getElementById('shieldText').textContent = 'UNRESOLVED';
+    }
   }
 
   // Also rebuild the front-end identity when loading cached results
   if (currentResolvedIp) buildSpoofIdentity();
 
   setupSafeLinks();
+
+  const privateToggle = document.getElementById('chkAllowPrivate');
+  if (privateToggle) {
+    try {
+      const saved = await chrome.storage.local.get(['teleport_allowPrivateTargets']);
+      allowPrivateTargets = !!saved.teleport_allowPrivateTargets;
+      privateToggle.checked = allowPrivateTargets;
+    } catch {}
+    privateToggle.addEventListener('change', async () => {
+      allowPrivateTargets = privateToggle.checked;
+      try { await chrome.storage.local.set({ teleport_allowPrivateTargets: allowPrivateTargets }); } catch {}
+      showToast(allowPrivateTargets ? 'Lab mode: non-public candidates included' : 'Lab mode off');
+    });
+  }
 
   document.getElementById('btnRescan').onclick = () => {
     runHunterEngine(true);

@@ -13,7 +13,7 @@
 (function () {
   'use strict';
 
-  const TOOL_VERSION = '1.1.0';
+  const TOOL_VERSION = '1.2.0';
 
   const CONFIDENCE_COLORS = {
     confirmed: '#00e676',
@@ -34,9 +34,17 @@
   // Small helpers
   // ──────────────────────────────────────────────────────
 
+  function clampScore(score) {
+    const core = globalThis.TeleportCore;
+    if (core && core.clampScore) return core.clampScore(score);
+    return Math.max(0, Math.min(100, Math.round(Number(score) || 0)));
+  }
+
   function classify(candidate) {
+    const core = globalThis.TeleportCore;
+    if (core && core.classifyCandidate) return core.classifyCandidate(candidate);
     const verification = candidate.verification || {};
-    const score = Number(candidate.totalScore) || 0;
+    const score = clampScore(candidate.totalScore);
     if (verification.isConfirmedOrigin || score >= 70) return 'confirmed';
     if (score >= 40) return 'probable';
     return 'weak';
@@ -179,8 +187,13 @@
 
     const tally = new Map();
     candidates.forEach(c => {
-      const key = vectorOf(c.source);
-      tally.set(key, (tally.get(key) || 0) + 1);
+      // Count each distinct discovery vector once per candidate so merged
+      // multi-source candidates contribute to every vector that found them.
+      const sources = Array.isArray(c.sources) && c.sources.length ? c.sources : [c.source];
+      const classes = Array.from(new Set(sources.map(src => vectorOf(src))));
+      classes.forEach(key => {
+        tally.set(key, (tally.get(key) || 0) + 1);
+      });
     });
 
     const ordered = Array.from(tally.entries()).sort((a, b) => b[1] - a[1]);
@@ -229,9 +242,10 @@
       id: `TP-${String(index + 1).padStart(3, '0')}`,
       ip: String(candidate.ip || ''),
       confidence: confidence,
-      score: Number(candidate.totalScore) || 0,
+      score: clampScore(candidate.totalScore),
       vector: String(candidate.source || ''),
       vectorClass: vectorOf(candidate.source),
+      sources: Array.isArray(candidate.sources) && candidate.sources.length ? candidate.sources.slice(0, 8) : [String(candidate.source || '')],
       httpStatus: String(verification.statusText || ''),
       server: String(verification.server || ''),
       openPorts: Array.isArray(verification.openPorts) ? verification.openPorts.slice(0, 32) : [],
@@ -251,6 +265,18 @@
     return summary;
   }
 
+  function packPayload(base) {
+    return {
+      tool: base.tool,
+      toolVersion: base.toolVersion,
+      generatedAt: base.generatedAt,
+      scope: base.scope,
+      summary: base.summary,
+      findings: base.findings,
+      handling: base.handling
+    };
+  }
+
   async function buildEvidencePack() {
     const meta = state.meta;
     const base = {
@@ -263,13 +289,14 @@
         observedPublicIp: meta.resolvedIp || '',
         activeTabTitle: meta.tabTitle || '',
         scanTimestamp: meta.scannedAt ? isoLocal(meta.scannedAt) : null,
-        servedFromCache: !!meta.fromCache
+        servedFromCache: !!meta.fromCache,
+        sourceStatus: meta.sourceStatus || null
       },
       summary: summarize(state.candidates),
       findings: [],
       integrity: {
         algorithm: 'SHA-256',
-        canonicalization: 'UTF-8 JSON.stringify over the ordered finding object; field order is fixed by the tool.',
+        canonicalization: 'UTF-8 JSON.stringify over packPayload (tool, version, generatedAt, scope, summary, findings, handling); field order is fixed by the tool.',
         chain: []
       },
       handling: 'Authorized use only. This bundle contains infrastructure observations, not exploits. Verify ownership before acting on any address.'
@@ -287,8 +314,20 @@
       base.findings.push(record);
     }
 
-    base.integrity.packHash = await sha256Hex(JSON.stringify({ scope: base.scope, findings: base.findings }));
+    base.integrity.packHash = await sha256Hex(JSON.stringify(packPayload(base)));
     return base;
+  }
+
+  function mdCell(value) {
+    const core = globalThis.TeleportCore;
+    if (core && core.escapeMarkdownCell) return core.escapeMarkdownCell(value);
+    return String(value == null ? '' : value).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
+  }
+
+  function mdText(value) {
+    const core = globalThis.TeleportCore;
+    if (core && core.escapeMarkdownText) return core.escapeMarkdownText(value);
+    return String(value == null ? '' : value).replace(/\r\n|\r|\n/g, ' ').replace(/`/g, '\\`').trim();
   }
 
   function renderMarkdown(pack) {
@@ -298,7 +337,7 @@
     lines.push(`- **Generated:** ${pack.generatedAt}`);
     lines.push(`- **Tool:** ${pack.tool} v${pack.toolVersion}`);
     lines.push(`- **Scope:** \`${pack.scope.apexDomain}\` (publicly resolved to \`${pack.scope.observedPublicIp || 'n/a'}\`)`);
-    if (pack.scope.activeTabTitle) lines.push(`- **Page title observed:** ${pack.scope.activeTabTitle}`);
+    if (pack.scope.activeTabTitle) lines.push(`- **Page title observed:** ${mdText(pack.scope.activeTabTitle)}`);
     lines.push(`- **Findings:** ${pack.summary.total} verified (${pack.summary.confirmed} confirmed, ${pack.summary.probable} probable, ${pack.summary.weak} weak)`);
     lines.push(`- **Integrity:** \`${pack.integrity.packHash}\``);
     lines.push('');
@@ -319,7 +358,7 @@
       lines.push('| --- | --- | --- | --- | --- | --- |');
       pack.findings.forEach(f => {
         const ports = f.openPorts.length ? f.openPorts.join(', ') : '—';
-        lines.push(`| ${f.id} | \`${f.ip}\` | ${f.vector} | ${f.score} | ${f.httpStatus || '—'}${f.titleMatch ? ' (title match)' : ''} | ${ports} |`);
+        lines.push(`| ${f.id} | \`${mdCell(f.ip)}\` | ${mdCell(f.vector)} | ${f.score} | ${mdCell(f.httpStatus || '—')}${f.titleMatch ? ' (title match)' : ''} | ${mdCell(ports)} |`);
       });
       lines.push('');
       lines.push('### Detail per finding');
@@ -327,11 +366,11 @@
       pack.findings.forEach(f => {
         lines.push(`**${f.id} — \`${f.ip}\`** (${f.confidence}, score ${f.score})`);
         lines.push('');
-        lines.push(`- Vector: ${f.vector}`);
-        lines.push(`- Response: ${f.httpStatus || 'n/a'}${f.server ? ` — server/fingerprint: ${f.server}` : ''}`);
-        if (f.censysMatch) lines.push(`- Certificate/intel association: ${f.censysMatch}`);
-        if (f.note) lines.push(`- Analyst note: ${f.note}`);
-        if (f.historicalDate) lines.push(`- Historical timestamp: ${f.historicalDate}`);
+        lines.push(`- Vector: ${mdText(f.vector)}`);
+        lines.push(`- Response: ${mdText(f.httpStatus || 'n/a')}${f.server ? ` — server/fingerprint: ${mdText(f.server)}` : ''}`);
+        if (f.censysMatch) lines.push(`- Certificate/intel association: ${mdText(f.censysMatch)}`);
+        if (f.note) lines.push(`- Analyst note: ${mdText(f.note)}`);
+        if (f.historicalDate) lines.push(`- Historical timestamp: ${mdText(f.historicalDate)}`);
         lines.push(`- Record hash: \`${f.recordHash}\``);
         lines.push('');
       });
@@ -423,7 +462,12 @@
     if (btnMd) btnMd.addEventListener('click', exportReport);
   }
 
-  window.TeleportDashboard = { render, exportEvidence, exportReport };
+  window.TeleportDashboard = {
+    render,
+    exportEvidence,
+    exportReport,
+    _internals: { classify, vectorOf, summarize, findingRecord, renderMarkdown, buildEvidencePack, packPayload, clampScore, mdCell, mdText }
+  };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', bind);

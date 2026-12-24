@@ -35,7 +35,7 @@ The project supports four defensive questions:
 
 ## Features
 
-- Reviews current DNS resolution and public historical data for the active domain.
+- Reviews current DNS resolution (CNAME-aware, A and AAAA) and public historical data for the active domain.
 - Checks commonly used passive-DNS, certificate-SAN, and internet-intelligence sources.
 - Correlates Shodan and Censys metadata with candidate addresses.
 - Filters common CDN, WAF, mail, and unrelated third-party infrastructure to reduce false positives.
@@ -53,7 +53,7 @@ Every scan feeds a read-only dashboard rendered with [C3.js](https://c3js.org/) 
 
 Two exports sit under the charts:
 
-- **EVIDENCE JSON** — a timestamped bundle with the scan scope, summary, and one record per finding. Each record is sealed with a SHA-256 hash that chains to the previous record (`GENESIS` for the first), and the bundle itself carries a `packHash`. Any later edit to the file breaks the chain, which is what makes it usable as an engagement record.
+- **EVIDENCE JSON** — a timestamped bundle with the scan scope, summary, and one record per finding. Each record is sealed with a SHA-256 hash that chains to the previous record (`GENESIS` for the first), and the bundle itself carries a `packHash`. Edits to the sealed payload (scope, summary, findings, timestamps) break `packHash`, and each finding record is chained to the previous one — which is what makes it usable as an engagement record.
 - **DISCLOSURE MD** — a Markdown report you can send to the asset owner: findings table, per-finding detail, and concrete remediation steps (restrict origin ingress to CDN ranges, Authenticated Origin Pulls/mTLS, retire stale DNS, rotate exposed material, monitor direct-to-origin traffic, re-verify).
 
 Both exports are generated locally. They add no permissions and make no network requests — the evidence bundle describes addresses the extension already observed, it does not probe them again. Bundled libraries are MIT/ISC licensed; see `teleport-extension/lib/LICENSE-c3.txt` and `LICENSE-d3.txt`.
@@ -80,7 +80,20 @@ To update a local copy, replace the repository files and select **Reload** on th
 
 ## Permissions and data handling
 
-The extension requests `tabs`, `activeTab`, and `storage` permissions and declares `<all_urls>` host access. It reads the active tab’s URL and title, sends public lookup requests to configured DNS and intelligence services, and caches scan results locally in Chrome storage.
+The extension requests `tabs`, `activeTab`, `storage`, and `declarativeNetRequest` permissions and declares `<all_urls>` host access. It reads the active tab’s URL and title, sends public lookup requests to the services below, paints a CF/OK badge from a background DNS lookup (`js/background.js`), and caches scan results locally in Chrome storage. By default, candidates in private/reserved/documentation IP ranges are filtered out; the popup's LAB toggle opts back in for lab targets.
+
+Third-party services contacted during a scan (domain, IP, or fuzzed subdomain names under the scanned apex):
+
+- `cloudflare-dns.com` (DNS-over-HTTPS; `dns.google` is the fallback resolver)
+- `ipwho.is` (current-IP geolocation/ASN)
+- `internetdb.shodan.io` and `geonet.shodan.io` (Shodan InternetDB / DNS)
+- `api.platform.censys.io` (Censys host intelligence)
+- `urlscan.io` (historical scans of the apex)
+- `freeapi.robtex.com` (passive DNS)
+- `api.hackertarget.com` (passive DNS hostsearch)
+- `crt.sh` (certificate-transparency SANs)
+
+The NMAP/MTR buttons open HackerTarget API URLs in a tab. If a provider errors, is rate-limited, or returns truncated data, the scan status line and the evidence bundle record which source failed — a silent empty result is never presented as a clean shielded origin.
 
 External providers may receive the domain or IP used in a lookup and process it under their own privacy policies and terms. Review `teleport-extension/manifest.json` and the source code before installation. Do not submit confidential domains or infrastructure details to third-party services without organizational approval.
 
@@ -98,6 +111,14 @@ External providers may receive the domain or IP used in a lookup and process it 
 <p align="center">
   <em>Product screenshots coming soon.</em>
 </p>
+
+## Development
+
+No build step: the extension is plain HTML/CSS/JS under `teleport-extension/`, loaded unpacked (see Install above). `js/core.js` holds the shared pure logic used by the popup, the background worker, and the test suite.
+
+- `npm run check` — syntax-checks every extension script.
+- `npm test` — runs the Node test suite (`tests/`, requires Node ≥ 18, zero dependencies): CIDR/public-IP rules, apex/public-suffix extraction, escaping, dashboard evidence sealing, and the embedded FFUF engine's wildcard calibration.
+- `demo/preview.html` — static dashboard preview with mock data; open it in a browser, no extension needed.
 
 ## License
 
